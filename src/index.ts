@@ -13,7 +13,8 @@
  * return pdf().download(InvoicePdf, { number: 'INV-0042' }, { filename: 'Invoice INV-0042.pdf' })
  * ```
  *
- * The other exports are the building blocks, for custom drivers, setups and tests.
+ * The other exports are the building blocks, for custom drivers, setups and tests. None of them
+ * loads the renderer: react-pdf (pdfkit, layout, fonts) loads only in the render worker.
  *
  * @module
  */
@@ -25,27 +26,22 @@ export {
   reactPdfDriver,
 } from './driver.ts'
 export {
-  ISSUE_MESSAGES,
+  bytesError,
   isPdfError,
+  isPdfErrorCode,
   issue,
   MAX_ISSUES,
+  PDF_ERROR_STATUS,
   PdfError,
   type PdfErrorCode,
-  type PdfProblem,
+  type PdfErrorOptions,
   type PdfProblemBody,
-  PROBLEMS,
+  pagesError,
   problemResponse,
   refused,
   registerPdfErrors,
 } from './errors.ts'
-export {
-  assertNoFetchingFonts,
-  fontsKey,
-  loadFonts,
-  MAX_FONT_BYTES,
-  type PdfFont,
-  readFonts,
-} from './fonts.ts'
+export { fontsKey, MAX_FONT_BYTES, type PdfFont, readFonts } from './fonts.ts'
 export { contentDisposition, type PdfResponseOptions, pdfResponse } from './http.ts'
 export { renderJob } from './job.ts'
 export {
@@ -56,6 +52,18 @@ export {
   type PdfLimits,
   resolveLimits,
 } from './limits.ts'
+export {
+  isPdfMessageKey,
+  PDF_MESSAGES,
+  PDF_MESSAGES_EN,
+  type PdfDetail,
+  type PdfHint,
+  type PdfIssueCode,
+  type PdfMessageKey,
+  type PdfParams,
+  type PdfTextSource,
+  pdfText,
+} from './messages.ts'
 export { formatPageNumber, PageNumber, type PageNumberProps } from './page-number.ts'
 export { pdf } from './pdf.ts'
 export {
@@ -87,15 +95,16 @@ export {
   Tspan,
   View,
 } from './primitives.ts'
-export { type PoolJob, RenderPool, type RenderPoolOptions, sharedPool } from './render/pool.ts'
-export type { WorkerJob, WorkerReply } from './render/protocol.ts'
+export { isPublicDisk } from './public-disk.ts'
 export {
-  bytesError,
-  pagesError,
-  type RenderTreeOptions,
-  type RenderTreeResult,
-  renderTree,
-} from './render/tree.ts'
+  errorName,
+  type PoolJob,
+  RenderPool,
+  type RenderPoolOptions,
+  sharedPool,
+} from './render/pool.ts'
+export type { WorkerJob, WorkerReply } from './render/protocol.ts'
+export type { RenderTreeOptions, RenderTreeResult } from './render/tree.ts'
 export { assertRendererVersions, installedVersions, RENDERER_VERSIONS } from './render/versions.ts'
 export {
   MAX_QUEUED_IMAGES,

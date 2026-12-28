@@ -9,6 +9,7 @@
  */
 import { PdfError } from './errors.ts'
 import { isPlainObject, type PdfLimits, resolveLimits } from './limits.ts'
+import type { PdfDetail, PdfParams } from './messages.ts'
 
 /** The config key (`config/pdf.ts`). */
 export const CONFIG_KEY = 'pdf'
@@ -90,10 +91,10 @@ const FAMILY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/
  */
 export function resolveSettings(input: unknown): PdfSettings {
   const raw = input ?? {}
-  if (!isPlainObject(raw)) throw setting('(root)', 'an object')
+  if (!isPlainObject(raw)) throw setting('config_object', '(root)')
   for (const key of Object.keys(raw))
     if (!(KNOWN_KEYS as readonly string[]).includes(key))
-      throw setting(key.slice(0, 64), `one of the known settings (${KNOWN_KEYS.join(', ')})`)
+      throw setting('config_one_of', key.slice(0, 64), { allowed: KNOWN_KEYS.join(', ') })
   return Object.freeze({
     driver: name(raw['driver'], 'driver') ?? DEFAULT_DRIVER,
     disk: name(raw['disk'], 'disk') ?? null,
@@ -106,33 +107,33 @@ export function resolveSettings(input: unknown): PdfSettings {
 
 function name(raw: unknown, where: string): string | undefined {
   if (raw === undefined || raw === null) return undefined
-  if (typeof raw !== 'string' || !NAME_PATTERN.test(raw))
-    throw setting(where, 'null or a lowercase name (letters, digits, _ and -)')
+  if (typeof raw !== 'string' || !NAME_PATTERN.test(raw)) throw setting('config_name', where)
   return raw
 }
 
 function fonts(raw: unknown): readonly FontSetting[] {
   if (raw === undefined) return Object.freeze([])
   if (!Array.isArray(raw) || raw.length > MAX_FONTS)
-    throw setting('fonts', `a list of at most ${MAX_FONTS} fonts`)
+    throw setting('config_fonts', 'fonts', { max: MAX_FONTS })
   return Object.freeze(raw.map((item: unknown, index) => font(item, `fonts[${index}]`)))
 }
 
 function font(raw: unknown, where: string): FontSetting {
-  if (!isPlainObject(raw))
-    throw setting(where, "an object such as { family: 'Inter', src: 'resources/fonts/Inter.ttf' }")
+  if (!isPlainObject(raw)) throw setting('config_font', where)
   for (const key of Object.keys(raw))
     if (!(FONT_KEYS as readonly string[]).includes(key))
-      throw setting(`${where}.${key.slice(0, 64)}`, `one of ${FONT_KEYS.join(', ')}`)
+      throw setting('config_one_of', `${where}.${key.slice(0, 64)}`, {
+        allowed: FONT_KEYS.join(', '),
+      })
   const family = raw['family']
   if (typeof family !== 'string' || !FAMILY_PATTERN.test(family))
-    throw setting(`${where}.family`, 'a family name (letters, digits, spaces, _ and -)')
+    throw setting('config_font_family', `${where}.family`)
   const weight = raw['fontWeight'] ?? 400
   if (typeof weight !== 'number' || !Number.isInteger(weight) || weight < 100 || weight > 900)
-    throw setting(`${where}.fontWeight`, 'a whole number from 100 to 900')
+    throw setting('config_whole', `${where}.fontWeight`, { min: 100, max: 900 })
   const style = raw['fontStyle'] ?? 'normal'
   if (style !== 'normal' && style !== 'italic' && style !== 'oblique')
-    throw setting(`${where}.fontStyle`, "'normal', 'italic' or 'oblique'")
+    throw setting('config_font_style', `${where}.fontStyle`)
   return Object.freeze({
     family,
     src: fontPath(raw['src'], `${where}.src`),
@@ -147,9 +148,9 @@ function font(raw: unknown, where: string): FontSetting {
  * provider resolves it against the app root and checks again that it stays inside.
  */
 function fontPath(raw: unknown, where: string): string {
-  const expected = `a path inside the app ending in ${FONT_EXTENSIONS.join(', ')}, such as resources/fonts/Inter.ttf`
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 255)
-    throw setting(where, expected)
+  const refuse = (): PdfError =>
+    setting('config_font_path', where, { extensions: FONT_EXTENSIONS.join(', ') })
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 255) throw refuse()
   const segments = raw.split('/')
   // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
   const unsafeChars = /[\\:\u0000-\u001f\u007f]/
@@ -158,25 +159,23 @@ function fontPath(raw: unknown, where: string): string {
     !unsafeChars.test(raw) &&
     segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..') &&
     FONT_EXTENSIONS.some((extension) => raw.toLowerCase().endsWith(extension))
-  if (!safe) throw setting(where, expected)
+  if (!safe) throw refuse()
   return raw
 }
 
 function links(raw: unknown): { readonly schemes: readonly string[] } {
   if (raw === undefined) return Object.freeze({ schemes: LINK_SCHEMES })
-  if (!isPlainObject(raw)) throw setting('links', "an object such as { schemes: ['https'] }")
+  if (!isPlainObject(raw)) throw setting('config_object', 'links')
   for (const key of Object.keys(raw))
-    if (key !== 'schemes') throw setting(`links.${key.slice(0, 64)}`, 'schemes')
+    if (key !== 'schemes')
+      throw setting('config_one_of', `links.${key.slice(0, 64)}`, { allowed: 'schemes' })
   const schemes = raw['schemes']
   if (schemes === undefined) return Object.freeze({ schemes: LINK_SCHEMES })
   if (
     !Array.isArray(schemes) ||
     !schemes.every((item) => typeof item === 'string' && LINK_SCHEMES.includes(item))
   )
-    throw setting(
-      'links.schemes',
-      `a list of: ${LINK_SCHEMES.join(', ')} (an empty list allows only #anchors)`,
-    )
+    throw setting('config_schemes', 'links.schemes', { allowed: LINK_SCHEMES.join(', ') })
   return Object.freeze({ schemes: Object.freeze([...new Set(schemes as string[])]) })
 }
 
@@ -194,10 +193,12 @@ function queue(raw: unknown, renderTimeoutMs: number): PdfQueueSettings {
     timeout: Math.min(3600, Math.max(120, floor)),
   }
   if (raw === undefined) return Object.freeze(defaults)
-  if (!isPlainObject(raw)) throw setting('queue', 'an object')
+  if (!isPlainObject(raw)) throw setting('config_object', 'queue')
   for (const key of Object.keys(raw))
     if (!(QUEUE_KEYS as readonly string[]).includes(key))
-      throw setting(`queue.${key.slice(0, 64)}`, `one of ${QUEUE_KEYS.join(', ')}`)
+      throw setting('config_one_of', `queue.${key.slice(0, 64)}`, {
+        allowed: QUEUE_KEYS.join(', '),
+      })
   return Object.freeze({
     connection: name(raw['connection'], 'queue.connection') ?? null,
     queue: name(raw['queue'], 'queue.queue') ?? null,
@@ -215,12 +216,10 @@ function queue(raw: unknown, renderTimeoutMs: number): PdfQueueSettings {
 function whole(raw: unknown, where: string, min: number, max: number, fallback: number): number {
   if (raw === undefined) return fallback
   if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < min || raw > max)
-    throw setting(where, `a whole number from ${min} to ${max}`)
+    throw setting('config_whole', where, { min, max })
   return raw
 }
 
-function setting(where: string, expected: string): PdfError {
-  return new PdfError('pdf_invalid_config', {
-    message: `config/pdf.ts: ${where} must be ${expected}.`,
-  })
+function setting(detail: PdfDetail, where: string, params: PdfParams = {}): PdfError {
+  return new PdfError('pdf_invalid_config', { detail, params: { setting: where, ...params } })
 }

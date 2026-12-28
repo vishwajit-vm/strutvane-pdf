@@ -8,14 +8,8 @@ import { join } from 'node:path'
 import { Font } from '@react-pdf/renderer'
 import { describe, expect, it } from 'vitest'
 import { PdfError } from '../src/errors.ts'
-import {
-  assertNoFetchingFonts,
-  fontsKey,
-  loadFonts,
-  MAX_FONT_BYTES,
-  type PdfFont,
-  readFonts,
-} from '../src/fonts.ts'
+import { fontsKey, MAX_FONT_BYTES, type PdfFont, readFonts } from '../src/fonts.ts'
+import { assertNoFetchingFonts, loadFonts } from '../src/render/font-store.ts'
 import { resolveSettings } from '../src/settings.ts'
 import { tempDir } from './helpers/fixtures.ts'
 

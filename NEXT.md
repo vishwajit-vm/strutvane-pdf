@@ -1,6 +1,6 @@
 # NEXT: `feat/pdf-0.1`
 
-Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE). Design: hub RFC-0032 (draft hub#94).
+Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE). Design: hub RFC-0032 (accepted in hub#94, decision #171, merge 798098f).
 
 ## Done
 - Scaffold: synced files copied verbatim from strutvane-tooling `origin/main` `canonical/` (library profile; `pdf` is not a manifest target yet), package.json (`@react-pdf/renderer` 4.9.2 exact; peers framework `^0.5.0` and React `^19`), lockfile (registry only; no new install scripts), changeset (minor), CLAUDE.md, RELEASE-READINESS.md.
@@ -25,9 +25,25 @@ Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE).
 - Third round (re-review lows): the worker silences its own console instead of piped stdio (an idle worker no longer keeps the process alive); values snapshot can't copy are reported (`invalid_prop` / `image_format`); `limits.maxTotalImageDecodedBytes` budgets decoded image bytes, which the heap cap doesn't cover.
 - Tests: 20 files, 279 passing locally *(agent-reported until the coordinator re-runs)*.
 
-## Next
+## RFC-0032 §16 follow-ups (in progress)
+Done in code (each has tests unless noted as next):
+1. Job renamed `pdf.render`; `job.ts` uses `exponential` backoff.
+2. `pdf.*` catalog (`src/messages.ts`, ICU placeholders) registered with `app.addMessages`; `PdfError` holds catalog keys + params, `message`/`hint` are English, `toProblem({ messages, locale })` and `pdf().problem(error)` render in the app's locale.
+3. Primitives from `@react-pdf/primitives` + a local `StyleSheet`; the font store moved to `src/render/font-store.ts` (worker only); `renderTree`, `loadFonts`, `assertNoFetchingFonts` no longer exported from the main entry. `test/boundary.test.ts` checks the source import graph.
+4. `@react-pdf/reconciler` 2.0.0 and `@react-pdf/fns` 3.1.3 pinned and checked in `render/versions.ts`.
+5. `queue()` checks `tenants/` keys (key and images) at dispatch; refuses props with an `images` key when `target.images` is set, and non-object props.
+6. Framework peer, `strutvane.framework` and `compat` raised to `^0.5.8`.
+7. `pdf_render_failed`: the service logs the renderer error type (`error` field, never the message); hint says so.
+8. Boot warning for a public disk (`src/public-disk.ts`, form-builder's rules).
+9. `engines.node >=24.3`: kept (docs/19 R5 requires it; within D3's Node 24 minimum) — README note pending.
+
+Next:
+- Tests still to write: queue (5), provider (messages registered, `pdf().problem` locale, public-disk warning), service log of the error type (7), `isPublicDisk` unit, package pins vs `RENDERER_VERSIONS`.
+- README notes (9, 10: `image(key)` is not an authorization boundary; queued props are signed, not encrypted; later drivers ship inside the package), CLAUDE.md (peer floor, RFC accepted), changeset text.
+- Security-reviewer on the delta; gate 3x under lane c (`.gate-lock-c`, `capped-c.cmd`); push; PR body "RFC-0032 accepted in hub#94".
+
+## Earlier gate
 - Gate 3x green at f55cbc3 under the lane-a lock (2026-12-29 00:17–00:19 IST: npm ci, then `npm run ci` 279 passed each run, coverage 98.23/94.4/98.57/99.18) *(agent-reported until the coordinator re-runs)*.
-- Package PR open, held until RFC-0032 (hub#94) is accepted. Then: coordinator gate 3x, CI on the three OSes, tooling manifest target for `pdf`, npm trusted publisher + `RELEASE_ENABLED` (the lead).
 
 ## Framework gaps (RFC-0032 §10)
 1. No storage `isPrivate`/visibility read; 2. no ranged read (image reads stream and stop at the limit); 3. no exception-renderer registry for add-ons (`problemResponse` / `bootstrap/app.ts` instead; codes are registered with `ErrorRegistryToken`); 4. no `JobRegistryToken` (the job is registered on `QueueManagerToken.jobs`); 5. tenancy for reads relies on `currentTenant()` + `StorageManager.forTenant`; 6. no public "is tenancy on" accessor (the ORM setting isn't exported), so the tenants'-folder refusal applies in every app; no way to ask for the tenants' root (derived from `tenantPrefix`).

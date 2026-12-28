@@ -21,8 +21,9 @@ export interface WorkerJob {
 }
 
 /**
- * A job's outcome (worker → pool). A failure carries a package error's code, message and hint,
- * or only `unexpected` (its message may hold data, so it stays in the worker).
+ * A job's outcome (worker → pool). A failure carries a package error's code, catalog keys and
+ * params (never text), or only `unexpected`, the error's type (its message may hold data, so it
+ * stays in the worker).
  *
  * @example
  * const reply: WorkerReply = { id: 1, ok: true, bytes, pages: 2 }
@@ -33,6 +34,11 @@ export type WorkerReply =
       readonly id: number
       readonly ok: false
       readonly error:
-        | { readonly code: string; readonly message: string; readonly hint: string }
+        | {
+            readonly code: string
+            readonly detail: string
+            readonly hint: string
+            readonly params: Readonly<Record<string, unknown>>
+          }
         | { readonly unexpected: string }
     }

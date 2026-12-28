@@ -10,10 +10,11 @@ import { Worker } from 'node:worker_threads'
 import { createElement as h } from 'react'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { reactPdfDriver } from '../src/driver.ts'
+import type { PdfError } from '../src/errors.ts'
 import type { PdfFont } from '../src/fonts.ts'
 import { DEFAULT_LIMITS, type PdfLimits } from '../src/limits.ts'
 import { Document, Page, Text } from '../src/primitives.ts'
-import { RenderPool } from '../src/render/pool.ts'
+import { errorName, RenderPool } from '../src/render/pool.ts'
 import { expandDocument, type PdfNode } from '../src/template/expand.ts'
 import { makeService } from './helpers/fixtures.ts'
 
@@ -99,15 +100,26 @@ describe('the pool, with a stand-in worker', () => {
     expect(fake.size.busy).toBe(0)
   })
 
-  it('keeps known error codes and refuses to trust anything else', async () => {
-    await expect(run('KNOWN')).rejects.toMatchObject({
+  it('keeps known error codes and catalog keys, and refuses to trust anything else', async () => {
+    const known = await run('KNOWN').catch((error: unknown) => error)
+    expect(known).toMatchObject({
       code: 'pdf_too_large',
-      message: 'Too many pages.',
-      hint: 'Split it.',
+      detailKey: 'pdf.detail.pages',
+      hintKey: 'pdf.hint.reinstall',
+      message: 'The document has more than 7 pages (limits.maxPages).',
+    })
+    // Only short primitive params with lowercase names cross from the worker.
+    expect((known as PdfError).params).toEqual({ max: 7, long: 'y'.repeat(128) })
+    // A key of the wrong family, free text or odd params: the code's own texts.
+    await expect(run('FORGED')).rejects.toMatchObject({
+      code: 'pdf_too_large',
+      detailKey: 'pdf.too_large.title',
+      hintKey: 'pdf.too_large.hint',
+      params: {},
     })
     await expect(run('BADCODE')).rejects.toMatchObject({
       code: 'pdf_render_failed',
-      message: 'The renderer failed (unknown error).',
+      message: 'The renderer failed (unknown).',
     })
     await expect(run('UNEXPECTED')).rejects.toMatchObject({
       code: 'pdf_render_failed',
@@ -254,5 +266,16 @@ describe('the real worker', () => {
     expect(elapsed).toBeLessThan(15_000)
     // The interval kept firing while the worker laid out (a blocked loop would give ~0 ticks).
     expect(ticks).toBeGreaterThan(Math.floor(Math.min(elapsed, 1_000) / 50 / 4))
+  })
+})
+
+describe('errorName', () => {
+  it('keeps an identifier of at most 64 characters, else unknown', () => {
+    expect(errorName('TypeError')).toBe('TypeError')
+    expect(errorName('Bad name: with the message')).toBe('Badnamewiththemessage')
+    expect(errorName('x'.repeat(100))).toHaveLength(64)
+    expect(errorName('')).toBe('unknown')
+    expect(errorName('!!!')).toBe('unknown')
+    expect(errorName(undefined)).toBe('unknown')
   })
 })

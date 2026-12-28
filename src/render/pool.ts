@@ -16,9 +16,10 @@
  * @module
  */
 import { Worker } from 'node:worker_threads'
-import { PdfError, type PdfErrorCode, PROBLEMS } from '../errors.ts'
+import { isPdfErrorCode, PdfError } from '../errors.ts'
 import { fontsKey, type PdfFont } from '../fonts.ts'
 import type { PdfLimits } from '../limits.ts'
+import { isPdfMessageKey, type PdfDetail, type PdfHint, type PdfParams } from '../messages.ts'
 import type { PdfNode } from '../template/expand.ts'
 import type { WorkerJob, WorkerReply } from './protocol.ts'
 import type { RenderTreeResult } from './tree.ts'
@@ -144,16 +145,14 @@ export class RenderPool {
         fail(
           error.code === 'ERR_WORKER_OUT_OF_MEMORY'
             ? new PdfError('pdf_too_large', {
-                message: `Rendering the document needed more than ${job.limits.maxMemoryMb} MiB (limits.maxMemoryMb).`,
+                detail: 'memory',
+                params: { max: job.limits.maxMemoryMb },
               })
-            : new PdfError('pdf_render_failed', {
-                message: 'The render worker failed.',
-                cause: error,
-              }),
+            : new PdfError('pdf_render_failed', { detail: 'worker_failed', cause: error }),
         )
       }
       const onExit = (): void => {
-        fail(new PdfError('pdf_render_failed', { message: 'The render worker stopped.' }))
+        fail(new PdfError('pdf_render_failed', { detail: 'worker_stopped' }))
       }
       const onAbort = (): void => {
         fail(job.signal.reason)
@@ -168,12 +167,7 @@ export class RenderPool {
       } catch (error) {
         // Something in the tree could not be cloned (expansion copies props as plain data, so
         // this is a bug, not a template problem): never leave the worker busy.
-        fail(
-          new PdfError('pdf_render_failed', {
-            message: 'The document could not be handed to the render worker.',
-            cause: error,
-          }),
-        )
+        fail(new PdfError('pdf_render_failed', { detail: 'worker_handover', cause: error }))
       }
     })
   }
@@ -236,13 +230,62 @@ export class RenderPool {
   }
 }
 
-/** Rebuild a worker's error: a known code keeps its message and hint; anything else is generic. */
+/**
+ * Rebuild a worker's error. A package error keeps its code, catalog keys and params, but only
+ * keys this package knows and only short primitive params survive (the reply is data from
+ * another thread); anything else becomes a generic `pdf_render_failed` that names the error's
+ * type (never its message, which may hold the props).
+ */
 function fromReply(error: Extract<WorkerReply, { ok: false }>['error']): PdfError {
-  if ('code' in error && Object.hasOwn(PROBLEMS, error.code))
-    return new PdfError(error.code as PdfErrorCode, { message: error.message, hint: error.hint })
+  if ('code' in error && isPdfErrorCode(error.code)) {
+    const params = cleanParams(error.params)
+    return new PdfError(error.code, {
+      ...(isDetailKey(error.detail)
+        ? { detail: error.detail.slice(DETAIL.length) as PdfDetail }
+        : {}),
+      ...(isHintKey(error.hint) ? { hint: error.hint.slice(HINT.length) as PdfHint } : {}),
+      params,
+    })
+  }
   return new PdfError('pdf_render_failed', {
-    message: `The renderer failed (${'unexpected' in error ? error.unexpected.slice(0, 64) : 'unknown error'}).`,
+    detail: 'renderer_failed',
+    params: { error: errorName('unexpected' in error ? error.unexpected : undefined) },
   })
+}
+
+const DETAIL = 'pdf.detail.'
+const HINT = 'pdf.hint.'
+
+function isDetailKey(key: unknown): key is string {
+  return isPdfMessageKey(key) && key.startsWith(DETAIL)
+}
+
+function isHintKey(key: unknown): key is string {
+  return isPdfMessageKey(key) && key.startsWith(HINT)
+}
+
+/** At most 8 params, each a finite number or a string of at most 128 characters. */
+function cleanParams(raw: unknown): PdfParams {
+  const out: Record<string, string | number> = {}
+  if (typeof raw !== 'object' || raw === null) return out
+  for (const [name, value] of Object.entries(raw).slice(0, 8)) {
+    if (!/^[a-z][a-z_]{0,31}$/.test(name)) continue
+    if (typeof value === 'number' && Number.isFinite(value)) out[name] = value
+    else if (typeof value === 'string') out[name] = value.slice(0, 128)
+  }
+  return out
+}
+
+/**
+ * An error's type for the log and the detail: an identifier of at most 64 characters, or
+ * `unknown`.
+ *
+ * @example
+ * errorName('TypeError') // 'TypeError'
+ */
+export function errorName(raw: unknown): string {
+  const clean = typeof raw === 'string' ? raw.replace(/[^A-Za-z0-9_$]/g, '').slice(0, 64) : ''
+  return clean === '' ? 'unknown' : clean
 }
 
 let shared: RenderPool | undefined

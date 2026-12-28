@@ -149,11 +149,14 @@ describe('render', () => {
     const { service } = makeService({ limits: { timeoutMs: 50, maxConcurrent: 1, maxQueued: 1 } })
     const driver = slowDriver()
     service.extend(driver)
+    // The next render uses a driver that answers at once: a real render under a 50 ms deadline
+    // would depend on how busy the machine is.
+    service.extend(fakePdf())
     const error = await failure(service.render(LinesPdf, { lines: ['a'] }, { driver: 'slow' }))
     expect(error.code).toBe('pdf_timeout')
     expect(driver.aborted()).toBe(true)
     expect(service.load.running).toBe(1)
-    const next = service.render(LinesPdf, { lines: ['a'] })
+    const next = service.render(LinesPdf, { lines: ['a'] }, { driver: 'fake' })
     expect(service.load).toEqual({ running: 1, waiting: 1 })
     driver.finish()
     expect((await next).pages).toBe(1)

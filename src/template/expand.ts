@@ -28,6 +28,7 @@ import type { ValidationIssue } from '@strutvane/framework/contracts'
 import type { ReactNode } from 'react'
 import { issue, PdfError, refused } from '../errors.ts'
 import type { PdfLimits } from '../limits.ts'
+import type { PdfDetail, PdfParams } from '../messages.ts'
 import { IMAGE_PRIMITIVES, PRIMITIVES, TEXT_PARENTS } from '../primitives.ts'
 import { decodeDataImage, sniffImage } from './images.ts'
 import { checkProps, UNSUPPORTED } from './props.ts'
@@ -153,12 +154,12 @@ export function expandDocument(root: ReactNode, options: ExpandOptions): Expande
   const roots = out.filter((node): node is PdfNode => typeof node !== 'string')
   const tree = roots[0]
   if (roots.length !== 1 || tree === undefined || tree.type !== 'DOCUMENT')
-    throw invalidTemplate('The template must return exactly one <Document> element.')
+    throw invalidTemplate('template_root')
   if (
     tree.children.length === 0 ||
     tree.children.some((page) => typeof page === 'string' || page.type !== 'PAGE')
   )
-    throw invalidTemplate('A <Document> must contain one or more <Page> elements and nothing else.')
+    throw invalidTemplate('template_pages')
   if (state.issues.length > 0) throw refused(state.issues)
   return {
     tree,
@@ -174,7 +175,7 @@ export function expandDocument(root: ReactNode, options: ExpandOptions): Expande
 
 /** Resolve any node to primitive nodes and strings. */
 function resolve(node: unknown, place: Place, depth: number, state: State): (PdfNode | string)[] {
-  if (depth > MAX_DEPTH) throw tooLarge(`The template nests deeper than ${MAX_DEPTH} elements.`)
+  if (depth > MAX_DEPTH) throw tooLarge('depth', MAX_DEPTH)
   if (node === null || node === undefined || typeof node === 'boolean') return []
   if (typeof node === 'string' || typeof node === 'number' || typeof node === 'bigint') {
     const text = String(node)
@@ -182,9 +183,7 @@ function resolve(node: unknown, place: Place, depth: number, state: State): (Pdf
     if (place.parent === undefined || !TEXT_PARENTS.has(place.parent)) return []
     state.textLength += text.length
     if (state.textLength > state.options.limits.maxTextLength)
-      throw tooLarge(
-        `The document has more than ${state.options.limits.maxTextLength} characters of text (limits.maxTextLength).`,
-      )
+      throw tooLarge('text_length', state.options.limits.maxTextLength)
     return [text]
   }
   if (Array.isArray(node)) {
@@ -193,9 +192,7 @@ function resolve(node: unknown, place: Place, depth: number, state: State): (Pdf
     return out
   }
   if (!isElement(node))
-    throw invalidTemplate(
-      `${where(place.path)}: only elements, strings, numbers, arrays, null and booleans can be children (got ${kindOf(node)}).`,
-    )
+    throw invalidTemplate('template_child', { where: where(place.path), kind: kindOf(node) })
   const { type, props } = node
   if (typeof type === 'string') return [primitive(type, props, place, depth, state)]
   if (type === FRAGMENT) return resolve(props['children'], place, depth + 1, state)
@@ -213,9 +210,7 @@ function resolve(node: unknown, place: Place, depth: number, state: State): (Pdf
     const result = callComponent((p: unknown) => render(p, null), props, name, place.path)
     return resolve(result, { ...place, path: [...place.path, name] }, depth + 1, state)
   }
-  throw invalidTemplate(
-    `${where(place.path)}: context providers, lazy components, portals and other special React elements are not supported in PDF templates.`,
-  )
+  throw invalidTemplate('template_special', { where: where(place.path) })
 }
 
 /** Call a function component, turning every way it can fail into a package error. */
@@ -227,28 +222,23 @@ function callComponent(
 ): unknown {
   const proto: unknown = (type as { readonly prototype?: unknown }).prototype
   if (isObject(proto) && proto['isReactComponent'] !== undefined)
-    throw invalidTemplate(
-      `${where([...path, name])}: class components are not supported; write the template as a function of its props.`,
-    )
+    throw invalidTemplate('template_class', { where: where([...path, name]) })
   let result: unknown
   try {
     result = (type as (props: unknown) => unknown)(props)
   } catch (error) {
     if (error instanceof PdfError) throw error
     if (isHookError(error))
-      throw invalidTemplate(
-        `${where([...path, name])}: hooks are not available in PDF templates; compute values before rendering and pass them as props.`,
-      )
+      throw invalidTemplate('template_hooks', { where: where([...path, name]) })
     // The message is kept off the error (it may contain the props); the original is the cause.
     throw new PdfError('pdf_template_failed', {
-      message: `The component ${name} threw while rendering.`,
+      detail: 'template_threw',
+      params: { name },
       cause: error,
     })
   }
   if (isObject(result) && typeof result['then'] === 'function')
-    throw invalidTemplate(
-      `${where([...path, name])}: async components are not supported; load data first, then render.`,
-    )
+    throw invalidTemplate('template_async', { where: where([...path, name]) })
   return result
 }
 
@@ -267,14 +257,13 @@ function primitive(
     return { type: 'VIEW', props: {}, children: [] }
   }
   if (!PRIMITIVES.has(type))
-    throw invalidTemplate(
-      `${where(place.path)}: <${type.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, '')}> is not a PDF element; use the primitives exported by @strutvane/pdf (Document, Page, View, Text, Image, Link, Svg…).`,
-    )
+    throw invalidTemplate('template_element', {
+      where: where(place.path),
+      type: type.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, ''),
+    })
   state.nodes += 1
   if (state.nodes > state.options.limits.maxNodes)
-    throw tooLarge(
-      `The document has more than ${state.options.limits.maxNodes} elements (limits.maxNodes).`,
-    )
+    throw tooLarge('nodes', state.options.limits.maxNodes)
   const next: Record<string, unknown> = {}
   // Copy first, then check the copy: what was checked is exactly what reaches the renderer.
   for (const key of Object.keys(props)) {
@@ -411,11 +400,12 @@ export function componentName(type: unknown): string {
   return name === '' ? 'Anonymous' : name
 }
 
+/** What a child was, as a type word (not prose: it is a param of a catalog text). */
 function kindOf(value: unknown): string {
-  if (typeof value === 'function') return 'a function'
-  if (typeof value === 'symbol') return 'a symbol'
-  if (isObject(value) && typeof value['then'] === 'function') return 'a promise'
-  return 'an object'
+  if (typeof value === 'function') return 'function'
+  if (typeof value === 'symbol') return 'symbol'
+  if (isObject(value) && typeof value['then'] === 'function') return 'promise'
+  return 'object'
 }
 
 /** The last few path parts: enough to find the element, bounded in size. */
@@ -424,13 +414,13 @@ function trim(path: readonly string[]): string[] {
 }
 
 function where(path: readonly string[]): string {
-  return path.length === 0 ? 'The template' : trim(path).join(' > ')
+  return path.length === 0 ? '(root)' : trim(path).join(' > ')
 }
 
-function invalidTemplate(message: string): PdfError {
-  return new PdfError('pdf_template_invalid', { message })
+function invalidTemplate(detail: PdfDetail, params: PdfParams = {}): PdfError {
+  return new PdfError('pdf_template_invalid', { detail, params })
 }
 
-function tooLarge(message: string): PdfError {
-  return new PdfError('pdf_too_large', { message })
+function tooLarge(detail: PdfDetail, max: number): PdfError {
+  return new PdfError('pdf_too_large', { detail, params: { max } })
 }

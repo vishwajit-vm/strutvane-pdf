@@ -3,8 +3,8 @@
  *
  * The checks in `template/` rest on what react-pdf does with each prop and source: which ones it
  * fetches, reads or writes into the file. Those behaviours live in react-pdf's own dependencies
- * (`@react-pdf/layout`, `render`, `image`, `font`, `primitives`, `pdfkit`), which it requires with
- * caret ranges, so an app could install a newer minor with a new fetch path. This package depends
+ * (`@react-pdf/layout`, `render`, `image`, `font`, `primitives`, `reconciler`, `fns`,
+ * `pdfkit`), several of which it requires with caret ranges, so an app could install a newer minor with a new fetch path. This package depends
  * on each exact version, and the render worker checks them at start: on any other version it
  * refuses to render instead of trusting checks written for different code.
  *
@@ -31,10 +31,14 @@ const PACKAGES: readonly (readonly [
   ['@react-pdf/render', '@react-pdf/render', '@react-pdf/renderer', '4.7.2'],
   ['@react-pdf/font', '@react-pdf/font', '@react-pdf/renderer', '4.2.0'],
   ['@react-pdf/primitives', '@react-pdf/primitives', '@react-pdf/renderer', '4.4.0'],
+  ['@react-pdf/reconciler', '@react-pdf/reconciler', '@react-pdf/renderer', '2.0.0'],
+  ['@react-pdf/fns', '@react-pdf/fns', '@react-pdf/renderer', '3.1.3'],
   ['pdfkit', 'pdfkit', '@react-pdf/renderer', '0.21.0'],
   ['@react-pdf/image', '@react-pdf/image', '@react-pdf/layout', '3.1.3'],
   ['@react-pdf/stylesheet', '@react-pdf/stylesheet', '@react-pdf/layout', '6.3.4'],
   ['@react-pdf/textkit', '@react-pdf/textkit', '@react-pdf/layout', '7.1.0'],
+  ['@react-pdf/fns (layout)', '@react-pdf/fns', '@react-pdf/layout', '3.1.3'],
+  ['@react-pdf/fns (render)', '@react-pdf/fns', '@react-pdf/render', '3.1.3'],
   ['@react-pdf/textkit (render)', '@react-pdf/textkit', '@react-pdf/render', '7.1.0'],
   ['@react-pdf/svg', '@react-pdf/svg', '@react-pdf/image', '1.1.1'],
   ['png-js', 'png-js', '@react-pdf/image', '3.2.0'],
@@ -115,8 +119,9 @@ export function assertRendererVersions(installed: Readonly<Record<string, string
     const found = installed[name]
     if (found !== expected)
       throw new PdfError('pdf_render_failed', {
-        message: `${name} ${String(found).slice(0, 32)} is installed, but @strutvane/pdf was checked against ${expected}.`,
-        hint: `Reinstall so ${name}@${expected} is used (npm ls ${name} shows who pulls another version), or upgrade @strutvane/pdf.`,
+        detail: 'renderer_version',
+        hint: 'renderer_version',
+        params: { name, found: String(found).slice(0, 32), expected },
       })
   }
 }

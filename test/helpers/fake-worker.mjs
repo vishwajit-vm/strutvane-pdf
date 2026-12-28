@@ -32,12 +32,32 @@ port?.on('message', (job) => {
   else if (mode === 'UNEXPECTED')
     port.postMessage({ id: job.id, ok: false, error: { unexpected: 'TypeError' } })
   else if (mode === 'BADCODE')
-    port.postMessage({ id: job.id, ok: false, error: { code: 'nope', message: 'x', hint: 'y' } })
+    port.postMessage({
+      id: job.id,
+      ok: false,
+      error: { code: 'nope', detail: 'pdf.detail.pages', hint: 'pdf.hint.reinstall', params: {} },
+    })
   else if (mode === 'KNOWN')
     port.postMessage({
       id: job.id,
       ok: false,
-      error: { code: 'pdf_too_large', message: 'Too many pages.', hint: 'Split it.' },
+      error: {
+        code: 'pdf_too_large',
+        detail: 'pdf.detail.pages',
+        hint: 'pdf.hint.reinstall',
+        params: { max: 7, nested: { a: 1 }, Bad: 'x', long: 'y'.repeat(500), nan: Number.NaN },
+      },
+    })
+  else if (mode === 'FORGED')
+    port.postMessage({
+      id: job.id,
+      ok: false,
+      error: {
+        code: 'pdf_too_large',
+        detail: 'pdf.issue.remote_image',
+        hint: 'Any text at all',
+        params: 'not an object',
+      },
     })
   else if (mode === 'STRAY') {
     port.postMessage({ ...ok(99), id: job.id + 1000 })

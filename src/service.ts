@@ -26,11 +26,12 @@ import {
 import { createElement, type FunctionComponent, type ReactNode } from 'react'
 import { PdfDocument } from './document.ts'
 import { type PdfDriver, reactPdfDriver } from './driver.ts'
-import { issue, PdfError, refused } from './errors.ts'
+import { bytesError, issue, PdfError, pagesError, problemResponse, refused } from './errors.ts'
 import type { PdfFont } from './fonts.ts'
 import { type PdfResponseOptions, pdfResponse } from './http.ts'
 import { narrowLimits, type PdfLimits } from './limits.ts'
-import { bytesError, pagesError } from './render/tree.ts'
+import { type PdfTextSource, pdfText } from './messages.ts'
+import { errorName } from './render/pool.ts'
 import { NAME_PATTERN, type PdfSettings } from './settings.ts'
 import { RenderSlots } from './slots.ts'
 import { componentName, expandDocument } from './template/expand.ts'
@@ -102,6 +103,8 @@ export interface PdfServiceOptions {
   readonly queue: () => QueueAccess | undefined
   /** The default driver (tests pass one with their own pool). */
   readonly driver?: PdfDriver
+  /** Where problem texts come from in a request: the app's catalog and the request's locale. */
+  readonly texts?: () => PdfTextSource
 }
 
 /**
@@ -116,7 +119,7 @@ export interface QueueAccess {
 }
 
 /**
- * The data of the `strutvane-pdf-render` job (plain JSON).
+ * The data of the `pdf.render` job (plain JSON).
  *
  * @example
  * const data: RenderJobData = { template: 'invoice', props: {}, key: 'invoices/1.pdf', disk: null, visibility: 'private', images: {} }
@@ -133,8 +136,8 @@ export interface RenderJobData {
 /** The most images a queued render may load. */
 export const MAX_QUEUED_IMAGES = 20
 
-/** The queue job's name. */
-export const RENDER_JOB_NAME = 'strutvane-pdf-render'
+/** The queue job's name (RFC-0032 §5.4). */
+export const RENDER_JOB_NAME = 'pdf.render'
 
 /**
  * The PDF service (see the module docs).
@@ -176,7 +179,8 @@ export class PdfService {
   extend(driver: PdfDriver): this {
     if (!NAME_PATTERN.test(driver.name) || this.#drivers.has(driver.name))
       throw new PdfError('pdf_invalid_config', {
-        message: `A PDF driver needs a new lowercase name; "${driver.name.slice(0, 64)}" is invalid or taken.`,
+        detail: 'driver_name',
+        params: { name: String(driver.name).slice(0, 64) },
       })
     this.#drivers.set(driver.name, driver)
     return this
@@ -211,14 +215,10 @@ export class PdfService {
    */
   template<P extends object>(name: string, template: PdfTemplate<P>): this {
     if (!NAME_PATTERN.test(name) || typeof template !== 'function')
-      throw new PdfError('pdf_invalid_config', {
-        message: 'A PDF template needs a lowercase name (letters, digits, _ and -) and a function.',
-      })
+      throw new PdfError('pdf_invalid_config', { detail: 'template_name' })
     const existing = this.#templates.get(name)
     if (existing !== undefined && existing !== template)
-      throw new PdfError('pdf_invalid_config', {
-        message: `Another template is already registered as "${name}".`,
-      })
+      throw new PdfError('pdf_invalid_config', { detail: 'template_taken', params: { name } })
     this.#templates.set(name, template)
     return this
   }
@@ -253,9 +253,11 @@ export class PdfService {
       })
       return document
     } catch (error) {
+      const failure = failureName(error)
       log.warn('pdf: render failed', {
         template: name,
         code: error instanceof PdfError ? error.code : 'unexpected',
+        ...(failure === undefined ? {} : { error: failure }),
         ms: Math.round(performance.now() - started),
       })
       throw error
@@ -273,7 +275,8 @@ export class PdfService {
     const driver = this.#drivers.get(driverName)
     if (driver === undefined)
       throw new PdfError('pdf_invalid_config', {
-        message: `The PDF driver "${driverName.slice(0, 64)}" is not registered.`,
+        detail: 'driver_unknown',
+        params: { name: driverName.slice(0, 64) },
       })
     const release = await this.#slots.acquire(options.signal)
     let rendering: Promise<unknown> | undefined
@@ -282,9 +285,7 @@ export class PdfService {
       const timer = setTimeout(
         () =>
           deadline.abort(
-            new PdfError('pdf_timeout', {
-              message: `The document took longer than ${limits.timeoutMs} ms to render (limits.timeoutMs).`,
-            }),
+            new PdfError('pdf_timeout', { detail: 'timeout', params: { max: limits.timeoutMs } }),
           ),
         limits.timeoutMs,
       )
@@ -303,7 +304,8 @@ export class PdfService {
         const result = await untilAborted(work, signal)
         if (result.pages < 1 || !startsWithPdf(result.bytes))
           throw new PdfError('pdf_render_failed', {
-            message: `The driver ${driver.name} returned something that is not a PDF.`,
+            detail: 'not_pdf',
+            params: { driver: driver.name },
           })
         if (result.pages > limits.maxPages) throw pagesError(limits.maxPages)
         if (result.bytes.byteLength > limits.maxBytes) throw bytesError(limits.maxBytes)
@@ -341,6 +343,28 @@ export class PdfService {
    */
   response(document: PdfDocument | Uint8Array, options: PdfResponseOptions): Response {
     return pdfResponse(document, options)
+  }
+
+  /**
+   * The `application/problem+json` response for a {@link PdfError}, its texts from the app's
+   * catalog in the request's locale (an app can reword every `pdf.*` key). For every PDF error at
+   * once, in `bootstrap/app.ts`: `exceptions.render(PdfError, (error) => pdf().problem(error))`.
+   *
+   * @example
+   * catch (error) { if (isPdfError(error)) return pdf().problem(error); throw error }
+   */
+  problem(error: PdfError): Response {
+    return problemResponse(error, this.#options.texts?.() ?? {})
+  }
+
+  /**
+   * One of the package's texts in the app's catalog and the request's locale.
+   *
+   * @example
+   * pdf().text('pdf.too_large.title')
+   */
+  text(key: string, params: Readonly<Record<string, string | number>> = {}): string {
+    return pdfText(key, params, this.#options.texts?.() ?? {})
   }
 
   /**
@@ -414,7 +438,8 @@ export class PdfService {
   async queue(name: string, props: object, target: QueueTarget): Promise<string | undefined> {
     if (!this.#templates.has(name))
       throw new PdfError('pdf_unknown_template', {
-        message: `No PDF template is registered as "${name.slice(0, 64)}".`,
+        detail: 'template_unknown',
+        params: { name: String(name).slice(0, 64) },
       })
     const access = this.#options.queue()
     if (access === undefined) throw new PdfError('pdf_queue_unavailable')
@@ -433,29 +458,40 @@ export class PdfService {
 
   #jobData(name: string, props: object, target: QueueTarget): RenderJobData {
     checkKey(target.key)
+    // Checked here too, not only on the worker: the job runs without the request's context, so
+    // a refusal there would only reach the queue's log, never the caller.
+    this.#checkScope(target.key)
     if (target.disk !== undefined) this.#disk(target.disk)
     const images = target.images ?? {}
     const entries = Object.entries(images)
     if (entries.length > MAX_QUEUED_IMAGES)
       throw new PdfError('pdf_invalid_target', {
-        message: `A queued render may load at most ${MAX_QUEUED_IMAGES} images.`,
+        detail: 'queue_images',
+        params: { max: MAX_QUEUED_IMAGES },
       })
     for (const [imageName, key] of entries) {
       if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(imageName))
-        throw new PdfError('pdf_invalid_target', {
-          message: 'Image names are identifiers (letters, digits and _).',
-        })
+        throw new PdfError('pdf_invalid_target', { detail: 'queue_image_name' })
       checkKey(key)
+      this.#checkScope(key)
     }
     let plain: JsonData
     try {
       plain = assertPlainData(props, 'props')
     } catch {
-      throw new PdfError('pdf_template_invalid', {
-        message:
-          'Queued props must be plain JSON data (objects, arrays, strings, numbers, booleans, null) without secrets; images go in images as storage keys.',
-      })
+      throw new PdfError('pdf_template_invalid', { detail: 'queue_props' })
     }
+    // The worker spreads props into an object (and adds images): anything else would only fail
+    // there, after the caller has moved on.
+    if (typeof plain !== 'object' || plain === null || Array.isArray(plain))
+      throw new PdfError('pdf_template_invalid', { detail: 'queue_props' })
+    // The worker passes the loaded images as props.images: props that already carry one would
+    // be silently replaced, so the template would draw something other than what was sent.
+    if (entries.length > 0 && Object.hasOwn(plain, 'images'))
+      throw new PdfError('pdf_template_invalid', {
+        detail: 'queue_props_images',
+        hint: 'queue_props_images',
+      })
     return {
       template: name,
       props: plain,
@@ -479,7 +515,8 @@ export class PdfService {
     const template = this.#templates.get(job.template)
     if (template === undefined)
       throw new PdfError('pdf_unknown_template', {
-        message: `No PDF template is registered as "${job.template.slice(0, 64)}" on this worker.`,
+        detail: 'template_unknown_worker',
+        params: { name: job.template.slice(0, 64) },
       })
     const images: Record<string, Buffer> = {}
     for (const [imageName, key] of Object.entries(job.images))
@@ -502,10 +539,7 @@ export class PdfService {
    */
   #checkScope(key: string): void {
     if (currentTenant() === undefined && underTenants(key))
-      throw new PdfError('pdf_invalid_target', {
-        message: "Outside a tenant context, keys under the tenants' folder are refused.",
-        hint: 'Run the work inside the tenant (runWithTenant) and use the key relative to its folder.',
-      })
+      throw new PdfError('pdf_invalid_target', { detail: 'key_tenants', hint: 'key_tenants' })
   }
 
   /** The disk for `store`/`image`, confined to the current tenant inside one. */
@@ -517,7 +551,8 @@ export class PdfService {
       return tenant === undefined ? manager.disk(diskName) : manager.forTenant(tenant, diskName)
     } catch (error) {
       throw new PdfError('pdf_invalid_target', {
-        message: `The storage disk "${(diskName ?? manager.defaultDisk).slice(0, 64)}" is not configured.`,
+        detail: 'disk_unknown',
+        params: { disk: (diskName ?? manager.defaultDisk).slice(0, 64) },
         cause: error,
       })
     }
@@ -540,19 +575,14 @@ function checkKey(key: unknown): void {
     if (typeof key !== 'string') throw new TypeError('not a string')
     assertSafeKey(key)
   } catch (error) {
-    throw new PdfError('pdf_invalid_target', {
-      message: 'The storage key is not a safe key.',
-      cause: error,
-    })
+    throw new PdfError('pdf_invalid_target', { detail: 'key_unsafe', cause: error })
   }
 }
 
 function checkVisibility(value: unknown): 'private' | 'public' {
   if (value === undefined) return 'private'
   if (value !== 'private' && value !== 'public')
-    throw new PdfError('pdf_invalid_target', {
-      message: "visibility must be 'private' or 'public'.",
-    })
+    throw new PdfError('pdf_invalid_target', { detail: 'visibility' })
   return value
 }
 
@@ -566,10 +596,7 @@ const JOB_KEYS = ['template', 'props', 'key', 'disk', 'visibility', 'images'] as
  * parseJobData(ctxData)
  */
 export function parseJobData(data: unknown): RenderJobData {
-  const bad = (): PdfError =>
-    new PdfError('pdf_template_invalid', {
-      message: 'The queued PDF job data has an unknown shape.',
-    })
+  const bad = (): PdfError => new PdfError('pdf_template_invalid', { detail: 'job_data' })
   if (typeof data !== 'object' || data === null || Array.isArray(data)) throw bad()
   const record = data as Readonly<Record<string, unknown>>
   const keys = Object.keys(record)
@@ -601,6 +628,17 @@ export function parseJobData(data: unknown): RenderJobData {
     visibility,
     images: images as Readonly<Record<string, string>>,
   }
+}
+
+/**
+ * The renderer's error type for the log (RFC-0032 §5.6): the name a worker reported, or the
+ * name of the cause. Never its message, which may hold the props.
+ */
+function failureName(error: unknown): string | undefined {
+  if (!(error instanceof PdfError) || error.code !== 'pdf_render_failed') return undefined
+  const reported = error.params['error']
+  if (typeof reported === 'string') return errorName(reported)
+  return error.cause instanceof Error ? errorName(error.cause.name) : undefined
 }
 
 /** Resolve with `work`, or reject with the signal's reason as soon as it aborts. */

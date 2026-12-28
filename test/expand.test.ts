@@ -177,22 +177,22 @@ describe('expansion', () => {
     [
       'a function as a child',
       () => onePage(h(View, null, (() => 'x') as unknown as ReactNode)),
-      'a function',
+      '(got function)',
     ],
     [
       'a promise as a child',
       () => onePage(h(View, null, Promise.resolve(1) as unknown as ReactNode)),
-      'a promise',
+      '(got promise)',
     ],
     [
       'a plain object as a child',
       () => onePage(h(View, null, { a: 1 } as unknown as ReactNode)),
-      'an object',
+      '(got object)',
     ],
     [
       'a symbol as a child',
       () => onePage(h(View, null, Symbol('s') as unknown as ReactNode)),
-      'a symbol',
+      '(got symbol)',
     ],
   ])('refuses %s with a hint', (_name, build, hint) => {
     const error = failure(build())

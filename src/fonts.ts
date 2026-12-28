@@ -7,39 +7,20 @@
  * react-pdf never reads the disk or the network for a font. A missing, oversized or escaping file
  * stops the boot.
  *
- * react-pdf's font store is global to its thread. Nothing else runs in the render worker, but
- * {@link assertNoFetchingFonts} still runs before every render and fails closed if a remote font
- * or an emoji source (which fetches every emoji from a URL) is registered.
+ * This module runs on the app's thread and never loads the renderer: registering the fonts with
+ * react-pdf's store (global to its thread) is the render worker's job (`render/font-store.ts`).
  *
  * @module
  */
 import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { Font } from '@react-pdf/renderer'
 import { PdfError } from './errors.ts'
+import type { PdfDetail, PdfParams } from './messages.ts'
 import type { FontSetting } from './settings.ts'
 
 /** The largest font file read. */
 export const MAX_FONT_BYTES: number = 20 * 1024 * 1024
-
-/** react-pdf's built-in fonts: their sources are names, not files. */
-const STANDARD_SOURCES = new Set([
-  'Courier',
-  'Courier-Bold',
-  'Courier-Oblique',
-  'Courier-BoldOblique',
-  'Helvetica',
-  'Helvetica-Bold',
-  'Helvetica-Oblique',
-  'Helvetica-BoldOblique',
-  'Times-Roman',
-  'Times-Bold',
-  'Times-Italic',
-  'Times-BoldItalic',
-  'Symbol',
-  'ZapfDingbats',
-])
 
 const MIME: Readonly<Record<string, string>> = {
   ttf: 'font/ttf',
@@ -95,12 +76,6 @@ export async function readFonts(
 /** Keys already computed, per list. */
 const keys = new WeakMap<readonly PdfFont[], string>()
 
-/** The fonts registered in this thread's react-pdf store, by content key. */
-let current: { readonly key: string; readonly families: readonly string[] } = {
-  key: fontsKey([]),
-  families: [],
-}
-
 /**
  * A stable key for a font list (to tell whether a worker already has it).
  *
@@ -116,65 +91,24 @@ export function fontsKey(fonts: readonly PdfFont[]): string {
   return key
 }
 
-/**
- * Make react-pdf's store (global to the thread) hold exactly these fonts besides the standard
- * ones: families from an earlier list are removed first, so a changed file never leaves its old
- * source behind.
- *
- * @example
- * loadFonts(fonts)
- */
-export function loadFonts(fonts: readonly PdfFont[]): void {
-  const key = fontsKey(fonts)
-  if (key === current.key) return
-  const store = Font.getRegisteredFonts() as Record<string, unknown>
-  for (const family of current.families) delete store[family]
-  for (const font of fonts) Font.register({ ...font })
-  current = { key, families: [...new Set(fonts.map((font) => font.family))] }
-}
-
 async function readFontFile(root: string, src: string, where: string): Promise<Uint8Array> {
-  const fail = (problem: string): PdfError =>
+  const fail = (detail: PdfDetail, params: PdfParams = {}): PdfError =>
     new PdfError('pdf_invalid_config', {
-      message: `config/pdf.ts: ${where}: ${problem}`,
-      hint: 'Put the font file inside the app (for example resources/fonts/) and list its path relative to the app root.',
+      detail,
+      hint: 'font_file',
+      params: { setting: where, ...params },
     })
   let file: string
   try {
     file = await realpath(resolve(root, src))
   } catch {
-    throw fail('the file does not exist.')
+    throw fail('font_missing')
   }
   const inside = relative(root, file)
   if (inside === '' || inside.startsWith(`..${sep}`) || inside === '..' || isAbsolute(inside))
-    throw fail('the file resolves to a place outside the app.')
+    throw fail('font_outside')
   const info = await stat(file)
-  if (!info.isFile()) throw fail('it is not a file.')
-  if (info.size > MAX_FONT_BYTES) throw fail(`the file is larger than ${MAX_FONT_BYTES} bytes.`)
+  if (!info.isFile()) throw fail('font_not_file')
+  if (info.size > MAX_FONT_BYTES) throw fail('font_too_large', { max: MAX_FONT_BYTES })
   return new Uint8Array(await readFile(file))
-}
-
-/**
- * Fail closed if react-pdf's global font store would fetch or read anything while rendering: an
- * emoji source, or a font source that is neither a standard font nor a `data:` source (a URL or
- * a path someone registered with react-pdf's `Font` directly).
- *
- * @throws PdfError `pdf_render_failed`
- * @example
- * assertNoFetchingFonts()
- */
-export function assertNoFetchingFonts(): void {
-  if (Font.getEmojiSource() !== null)
-    throw new PdfError('pdf_render_failed', {
-      message:
-        'An emoji source is registered with react-pdf; it would fetch images while rendering.',
-      hint: 'Remove the Font.registerEmojiSource() call: @strutvane/pdf never fetches while rendering.',
-    })
-  for (const family of Object.values(Font.getRegisteredFonts()))
-    for (const source of family.sources)
-      if (!STANDARD_SOURCES.has(source.src) && !source.src.startsWith('data:'))
-        throw new PdfError('pdf_render_failed', {
-          message: `The font family ${family.family.slice(0, 64)} was registered from a URL or a path; it would be read while rendering.`,
-          hint: 'List fonts in config/pdf.ts fonts instead of calling Font.register() directly.',
-        })
 }

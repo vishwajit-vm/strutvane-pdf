@@ -58,7 +58,8 @@ export class RenderSlots {
     if (this.#waiting.length >= this.#maxQueued)
       return Promise.reject(
         new PdfError('pdf_busy', {
-          message: `All ${this.#max} render slots are busy and ${this.#maxQueued} renders are waiting (limits.maxConcurrent, limits.maxQueued).`,
+          detail: 'busy',
+          params: { max: this.#max, queued: this.#maxQueued },
         }),
       )
     return new Promise<() => void>((resolve, reject) => {

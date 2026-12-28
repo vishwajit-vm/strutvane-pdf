@@ -34,7 +34,12 @@ port?.on('message', (job: WorkerJob) => {
         ok: false,
         error:
           error instanceof PdfError
-            ? { code: error.code, message: error.message, hint: error.hint }
+            ? {
+                code: error.code,
+                detail: error.detailKey,
+                hint: error.hintKey,
+                params: { ...error.params },
+              }
             : { unexpected: error instanceof Error ? error.name : typeof error },
       }
       port.postMessage(reply)

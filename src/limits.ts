@@ -11,6 +11,7 @@
  * @module
  */
 import { PdfError } from './errors.ts'
+import type { PdfDetail, PdfParams } from './messages.ts'
 
 /**
  * Every limit, resolved.
@@ -116,15 +117,18 @@ export const LIMIT_KEYS: readonly (keyof PdfLimits)[] = Object.freeze(
  */
 export function resolveLimits(raw: unknown, where = 'limits'): PdfLimits {
   if (raw === undefined) return DEFAULT_LIMITS
-  if (!isPlainObject(raw)) throw invalidLimit(where, 'an object of limits')
+  if (!isPlainObject(raw)) throw invalidLimit('config_object', { setting: where })
   const out: Record<string, number> = { ...DEFAULT_LIMITS }
   for (const [key, value] of Object.entries(raw)) {
     if (!(LIMIT_KEYS as readonly string[]).includes(key))
-      throw invalidLimit(`${where}.${key.slice(0, 64)}`, `one of ${LIMIT_KEYS.join(', ')}`)
+      throw invalidLimit('config_one_of', {
+        setting: `${where}.${key.slice(0, 64)}`,
+        allowed: LIMIT_KEYS.join(', '),
+      })
     const max = MAX_LIMITS[key as keyof PdfLimits]
     const min = minimum(key)
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
-      throw invalidLimit(`${where}.${key}`, `a whole number from ${min} to ${max}`)
+      throw invalidLimit('config_whole', { setting: `${where}.${key}`, min, max })
     out[key] = value
   }
   return Object.freeze(out) as unknown as PdfLimits
@@ -144,19 +148,19 @@ export function narrowLimits(
   overrides: Partial<PdfLimits> | undefined,
 ): PdfLimits {
   if (overrides === undefined) return base
-  if (!isPlainObject(overrides)) throw invalidLimit('limits', 'an object of limits')
+  if (!isPlainObject(overrides)) throw invalidLimit('config_object', { setting: 'limits' })
   const out: Record<string, number> = { ...base }
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined) continue
     if (!(LIMIT_KEYS as readonly string[]).includes(key))
-      throw invalidLimit(`limits.${key.slice(0, 64)}`, `one of ${LIMIT_KEYS.join(', ')}`)
+      throw invalidLimit('config_one_of', {
+        setting: `limits.${key.slice(0, 64)}`,
+        allowed: LIMIT_KEYS.join(', '),
+      })
     const ceiling = base[key as keyof PdfLimits]
     const min = minimum(key)
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > ceiling)
-      throw invalidLimit(
-        `limits.${key}`,
-        `a whole number from ${min} to ${ceiling} (the configured limit)`,
-      )
+      throw invalidLimit('config_whole_narrow', { setting: `limits.${key}`, min, max: ceiling })
     out[key] = value
   }
   return Object.freeze(out) as unknown as PdfLimits
@@ -167,10 +171,8 @@ function minimum(key: string): number {
   return key === 'maxMemoryMb' ? 64 : 1
 }
 
-function invalidLimit(name: string, expected: string): PdfError {
-  return new PdfError('pdf_invalid_config', {
-    message: `config/pdf.ts: ${name} must be ${expected}.`,
-  })
+function invalidLimit(detail: PdfDetail, params: PdfParams): PdfError {
+  return new PdfError('pdf_invalid_config', { detail, params })
 }
 
 /**

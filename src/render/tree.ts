@@ -13,12 +13,13 @@
  */
 import { pdf as reactPdf } from '@react-pdf/renderer'
 import { createElement, type ReactElement } from 'react'
-import { PdfError } from '../errors.ts'
-import { assertNoFetchingFonts, loadFonts, type PdfFont } from '../fonts.ts'
+import { bytesError, PdfError, pagesError } from '../errors.ts'
+import type { PdfFont } from '../fonts.ts'
 import type { PdfLimits } from '../limits.ts'
 import { formatPageNumber } from '../page-number.ts'
 import type { PdfNode } from '../template/expand.ts'
 import { pngDataFits } from '../template/images.ts'
+import { assertNoFetchingFonts, loadFonts } from './font-store.ts'
 import { assertRendererVersions, installedVersions } from './versions.ts'
 
 /**
@@ -70,8 +71,8 @@ export async function renderTree(
       installed = installedVersions()
     } catch (error) {
       throw new PdfError('pdf_render_failed', {
-        message: 'The renderer packages could not be found.',
-        hint: 'Reinstall the app (npm ci): @strutvane/pdf depends on exact @react-pdf/* versions.',
+        detail: 'renderer_missing',
+        hint: 'reinstall',
         cause: error,
       })
     }
@@ -92,19 +93,14 @@ export async function renderTree(
     stream = await reactPdf(document as Parameters<typeof reactPdf>[0]).toBuffer()
   } catch (error) {
     if (error instanceof PdfError) throw error
-    throw new PdfError('pdf_render_failed', {
-      message: 'The renderer failed to lay out the document.',
-      cause: error,
-    })
+    throw new PdfError('pdf_render_failed', { detail: 'layout_failed', cause: error })
   }
   const destroy = (): void => {
     ;(stream as { destroy?: () => void }).destroy?.()
   }
   if (pages === undefined) {
     destroy()
-    throw new PdfError('pdf_render_failed', {
-      message: 'The renderer did not report a page count, so the page limit cannot be checked.',
-    })
+    throw new PdfError('pdf_render_failed', { detail: 'no_page_count' })
   }
   if (pages > limits.maxPages) {
     destroy()
@@ -123,10 +119,7 @@ export async function renderTree(
   } catch (error) {
     destroy()
     if (error instanceof PdfError || signal?.aborted === true) throw error
-    throw new PdfError('pdf_render_failed', {
-      message: 'The renderer failed while writing the document.',
-      cause: error,
-    })
+    throw new PdfError('pdf_render_failed', { detail: 'write_failed', cause: error })
   }
   return { bytes: new Uint8Array(Buffer.concat(chunks, size)), pages }
 }
@@ -143,10 +136,7 @@ function assertImagesFit(tree: PdfNode): void {
     ) {
       seen.add(src)
       if (!pngDataFits(src))
-        throw new PdfError('pdf_content_refused', {
-          message: 'An image’s data is larger than its header says, or corrupt.',
-          hint: 'Re-save the image with an ordinary editor, or pass a JPEG.',
-        })
+        throw new PdfError('pdf_content_refused', { detail: 'image_corrupt', hint: 'image_resave' })
     }
     for (const child of node.children) if (typeof child !== 'string') visit(child)
   }
@@ -174,28 +164,4 @@ function toElement(node: PdfNode, onRender: (report: LayoutReport) => void): Rea
     typeof child === 'string' ? child : toElement(child, onRender),
   )
   return createElement(node.type, props, ...children)
-}
-
-/**
- * The `pdf_too_large` error for the page limit.
- *
- * @example
- * throw pagesError(500)
- */
-export function pagesError(max: number): PdfError {
-  return new PdfError('pdf_too_large', {
-    message: `The document has more than ${max} pages (limits.maxPages).`,
-  })
-}
-
-/**
- * The `pdf_too_large` error for the size limit.
- *
- * @example
- * throw bytesError(20 * 1024 * 1024)
- */
-export function bytesError(max: number): PdfError {
-  return new PdfError('pdf_too_large', {
-    message: `The document is larger than ${max} bytes (limits.maxBytes).`,
-  })
 }
