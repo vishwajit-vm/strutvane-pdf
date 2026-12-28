@@ -25,22 +25,22 @@ Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE).
 - Third round (re-review lows): the worker silences its own console instead of piped stdio (an idle worker no longer keeps the process alive); values snapshot can't copy are reported (`invalid_prop` / `image_format`); `limits.maxTotalImageDecodedBytes` budgets decoded image bytes, which the heap cap doesn't cover.
 - Tests: 20 files, 279 passing locally *(agent-reported until the coordinator re-runs)*.
 
-## RFC-0032 §16 follow-ups (in progress)
-Done in code (each has tests unless noted as next):
+## RFC-0032 §16 follow-ups (all 10 done in code, with tests)
 1. Job renamed `pdf.render`; `job.ts` uses `exponential` backoff.
 2. `pdf.*` catalog (`src/messages.ts`, ICU placeholders) registered with `app.addMessages`; `PdfError` holds catalog keys + params, `message`/`hint` are English, `toProblem({ messages, locale })` and `pdf().problem(error)` render in the app's locale.
-3. Primitives from `@react-pdf/primitives` + a local `StyleSheet`; the font store moved to `src/render/font-store.ts` (worker only); `renderTree`, `loadFonts`, `assertNoFetchingFonts` no longer exported from the main entry. `test/boundary.test.ts` checks the source import graph.
-4. `@react-pdf/reconciler` 2.0.0 and `@react-pdf/fns` 3.1.3 pinned and checked in `render/versions.ts`.
+3. Primitives from `@react-pdf/primitives` + a local `StyleSheet`; the font store moved to `src/render/font-store.ts` (worker only); `renderTree`, `loadFonts`, `assertNoFetchingFonts` no longer exported from the main entry. `test/boundary.test.ts` checks the source import graph; the built `index`/`provider`/`installer` entries were probed with a `module.registerHooks` resolve hook on 2026-12-29: the only renderer module loaded is `@react-pdf/primitives/lib/index.js`. A dist render smoke test (1 page) passed.
+4. `@react-pdf/reconciler` 2.0.0 and `@react-pdf/fns` 3.1.3 pinned and checked in `render/versions.ts` (a test ties package.json pins to `RENDERER_VERSIONS`).
 5. `queue()` checks `tenants/` keys (key and images) at dispatch; refuses props with an `images` key when `target.images` is set, and non-object props.
 6. Framework peer, `strutvane.framework` and `compat` raised to `^0.5.8`.
 7. `pdf_render_failed`: the service logs the renderer error type (`error` field, never the message); hint says so.
 8. Boot warning for a public disk (`src/public-disk.ts`, form-builder's rules).
-9. `engines.node >=24.3`: kept (docs/19 R5 requires it; within D3's Node 24 minimum) — README note pending.
+9. `engines.node >=24.3` kept and justified in the README (docs/19 R5; within D3's Node 24 minimum).
+10. README security notes: `image(key)` is not an authorization check; queued props are signed, not encrypted; later drivers ship inside the package.
+
+Local run (not the gate): 22 files, 308 tests passed, coverage 98.28/94.67/98.23/99.24 *(agent-reported)*.
 
 Next:
-- Tests still to write: queue (5), provider (messages registered, `pdf().problem` locale, public-disk warning), service log of the error type (7), `isPublicDisk` unit, package pins vs `RENDERER_VERSIONS`.
-- README notes (9, 10: `image(key)` is not an authorization boundary; queued props are signed, not encrypted; later drivers ship inside the package), CLAUDE.md (peer floor, RFC accepted), changeset text.
-- Security-reviewer on the delta; gate 3x under lane c (`.gate-lock-c`, `capped-c.cmd`); push; PR body "RFC-0032 accepted in hub#94".
+- Security-reviewer on the delta (c25a22f..HEAD); gate 3x under lane c (`.gate-lock-c`, `capped-c.cmd`); push; PR body "RFC-0032 accepted in hub#94".
 
 ## Earlier gate
 - Gate 3x green at f55cbc3 under the lane-a lock (2026-12-29 00:17–00:19 IST: npm ci, then `npm run ci` 279 passed each run, coverage 98.23/94.4/98.57/99.18) *(agent-reported until the coordinator re-runs)*.

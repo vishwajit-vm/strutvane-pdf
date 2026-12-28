@@ -238,6 +238,49 @@ describe('render', () => {
       'odd',
     )
     expect(logger.entries.at(-1)?.fields).toMatchObject({ code: 'unexpected' })
+    expect(logger.entries.at(-1)?.fields).not.toHaveProperty('error')
+  })
+
+  it('logs the renderer error type of a render failure, never its message', async () => {
+    const { service, logger } = makeService()
+    const secret = 'customer Jane Roe, IBAN GB33BUKB20201555555555'
+    const failing = (name: string, error: PdfError): PdfDriver => ({
+      name,
+      async render() {
+        throw error
+      },
+    })
+    service.extend(
+      failing(
+        'reported',
+        new PdfError('pdf_render_failed', {
+          detail: 'renderer_failed',
+          params: { error: 'RangeError' },
+        }),
+      ),
+    )
+    service.extend(
+      failing(
+        'caused',
+        new PdfError('pdf_render_failed', {
+          detail: 'worker_failed',
+          cause: new SyntaxError(secret),
+        }),
+      ),
+    )
+    service.extend(failing('plain', new PdfError('pdf_render_failed')))
+    service.extend(failing('other', new PdfError('pdf_timeout')))
+    for (const driver of ['reported', 'caused', 'plain', 'other'])
+      await failure(service.render(LinesPdf, { lines: ['a'] }, { driver }))
+    const fields = logger.entries
+      .filter((entry) => entry.message === 'pdf: render failed')
+      .map((entry) => entry.fields)
+    expect(fields[0]).toMatchObject({ code: 'pdf_render_failed', error: 'RangeError' })
+    expect(fields[1]).toMatchObject({ code: 'pdf_render_failed', error: 'SyntaxError' })
+    expect(fields[2]).not.toHaveProperty('error')
+    expect(fields[3]).toMatchObject({ code: 'pdf_timeout' })
+    expect(fields[3]).not.toHaveProperty('error')
+    expect(JSON.stringify(logger.entries)).not.toContain('Jane')
   })
 
   it('answers downloads', async () => {

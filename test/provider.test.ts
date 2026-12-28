@@ -7,9 +7,17 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Application, defineConfig, StorageManagerToken } from '@strutvane/framework'
-import { ErrorRegistryToken, LoggerToken } from '@strutvane/framework/core'
+import {
+  defineMessages,
+  ErrorRegistryToken,
+  LoggerToken,
+  MessagesToken,
+  runWithContext,
+} from '@strutvane/framework/core'
 import { QueueManagerToken } from '@strutvane/framework/queue'
 import { afterEach, describe, expect, it } from 'vitest'
+import { pagesError } from '../src/errors.ts'
+import { PDF_MESSAGES } from '../src/messages.ts'
 import { pdf } from '../src/pdf.ts'
 import providerDefault, { PdfServiceProvider, PdfServiceToken } from '../src/provider.ts'
 import { RENDER_JOB_NAME } from '../src/service.ts'
@@ -124,6 +132,63 @@ describe('PdfServiceProvider', () => {
         app.run(() => pdf().store(LinesPdf, { lines: ['a'] }, { key })),
       ).rejects.toMatchObject({ code: 'pdf_invalid_target' })
     }
+  })
+
+  it('registers the pdf.* catalog; pdf().problem() renders in the request locale', async () => {
+    const { app } = await boot()
+    const messages = app.make(MessagesToken)
+    expect(messages.format('pdf.too_large.title')).toBe(PDF_MESSAGES['pdf.too_large.title'])
+    expect(messages.format('pdf.detail.pages', { max: 2 })).toBe(
+      'The document has more than 2 pages (limits.maxPages).',
+    )
+    app.addMessages(
+      defineMessages('pt', {
+        'pdf.too_large.title': 'O documento é grande demais',
+        'pdf.detail.pages': 'O documento tem mais de {max} páginas.',
+      }),
+    )
+    const body = async (locale: string) =>
+      (await runWithContext({ locale }, () =>
+        app.run(() => pdf().problem(pagesError(2))),
+      ).json()) as {
+        title: string
+        detail: string
+      }
+    expect(await body('pt-BR')).toMatchObject({
+      title: 'O documento é grande demais',
+      detail: 'O documento tem mais de 2 páginas.',
+    })
+    expect((await body('en')).title).toBe(PDF_MESSAGES['pdf.too_large.title'])
+    expect(app.run(() => pdf().text('pdf.detail.bytes', { max: 1 }))).toContain('1 bytes')
+  })
+
+  it('warns at boot when the disk PDFs are stored on is public', async () => {
+    const filesystems = {
+      default: 'public',
+      disks: {
+        local: { driver: 'memory' },
+        public: { driver: 'memory' },
+        shared: { driver: 'memory', visibility: 'public' },
+      },
+    }
+    const warned = (logger: MemoryLogger) =>
+      logger.entries.filter(
+        (entry) => entry.message === 'pdf: the disk PDFs are stored on is public',
+      )
+    // The app's default disk is public.
+    const byDefault = await boot(undefined, {}, { filesystems })
+    expect(warned(byDefault.logger)).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        fields: expect.objectContaining({ disk: 'public' }),
+      }),
+    ])
+    // config/pdf.ts names a disk with public visibility.
+    const named = await boot({ disk: 'shared' }, {}, { filesystems })
+    expect(warned(named.logger)).toHaveLength(1)
+    // A private disk: no warning, whatever the default.
+    expect(warned((await boot({ disk: 'local' }, {}, { filesystems })).logger)).toEqual([])
+    expect(warned((await boot()).logger)).toEqual([])
   })
 
   it('says pdf_not_installed without the provider', async () => {

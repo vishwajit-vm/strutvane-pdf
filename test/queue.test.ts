@@ -3,6 +3,7 @@
  * job on the worker (images loaded, stored, retries only for errors that may pass next time),
  * and the job data checked again on the worker.
  */
+import { runWithTenant } from '@strutvane/framework/database'
 import type { JobCall } from '@strutvane/framework/queue'
 import { createElement as h, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -91,6 +92,7 @@ describe('queue', () => {
     const call = calls[0]
     expect(call?.job).toBe(job)
     expect(job.name).toBe(RENDER_JOB_NAME)
+    expect(RENDER_JOB_NAME).toBe('pdf.render')
     expect(call?.options).toEqual({ connection: 'redis', queue: 'pdfs', delay: 30 })
     expect(call?.data).toEqual({
       template: 'logo',
@@ -140,6 +142,49 @@ describe('queue', () => {
         'pdf_template_invalid',
       )
     expect(calls).toEqual([])
+  })
+
+  it("refuses tenants' keys outside a tenant context at dispatch, for the file and its images", async () => {
+    const { service, calls } = queued()
+    service.template('logo', LogoPdf)
+    const team = 'tenants/01937e2a-0000-7000-8000-00000000000b/'
+    for (const target of [
+      { key: `${team}a.pdf` },
+      { key: 'a.pdf', images: { logo: `${team}logo.png` } },
+    ]) {
+      const error = await failure(service.queue('logo', { title: 'x' }, target))
+      expect(error.code).toBe('pdf_invalid_target')
+      expect(error.detailKey).toBe('pdf.detail.key_tenants')
+    }
+    expect(calls).toEqual([])
+    // Inside a tenant context every key is confined to that team's folder: dispatched.
+    await runWithTenant('01937e2a-0000-7000-8000-00000000000b', () =>
+      service.queue('logo', { title: 'x' }, { key: `${team}a.pdf` }),
+    )
+    expect(calls).toHaveLength(1)
+  })
+
+  it('refuses props that already carry images when the target loads images', async () => {
+    const { service, calls } = queued()
+    service.template('logo', LogoPdf)
+    const error = await failure(
+      service.queue(
+        'logo',
+        { title: 'x', images: { logo: 'mine' } },
+        { key: 'a.pdf', images: { logo: 'branding/logo.png' } },
+      ),
+    )
+    expect(error.code).toBe('pdf_template_invalid')
+    expect(error.detailKey).toBe('pdf.detail.queue_props_images')
+    expect(error.hintKey).toBe('pdf.hint.queue_props_images')
+    for (const props of [[1, 2], ['a']])
+      expect(
+        (await failure(service.queue('logo', props as unknown as object, { key: 'a.pdf' }))).code,
+      ).toBe('pdf_template_invalid')
+    expect(calls).toEqual([])
+    // Without target images, an images prop is just data.
+    await service.queue('logo', { title: 'x', images: { note: 'kept' } }, { key: 'a.pdf' })
+    expect(calls[0]?.data).toMatchObject({ props: { images: { note: 'kept' } }, images: {} })
   })
 
   it('needs a queue', async () => {

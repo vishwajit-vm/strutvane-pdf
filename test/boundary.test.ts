@@ -63,3 +63,25 @@ describe('the app thread', () => {
     expect([...packagesFrom('src/render/worker.ts').keys()]).toContain('@react-pdf/renderer')
   })
 })
+
+describe('the renderer pins', () => {
+  it('package.json depends on the exact version of every renderer part the worker checks', async () => {
+    const { RENDERER_VERSIONS } = await import('../src/render/versions.ts')
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      dependencies: Record<string, string>
+      peerDependencies: Record<string, string>
+      strutvane: { framework: string; compat: string }
+    }
+    for (const [label, version] of Object.entries(RENDERER_VERSIONS)) {
+      const name = label.replace(/ \(.*\)$/, '')
+      expect(manifest.dependencies[name], name).toBe(version)
+    }
+    expect(Object.keys(RENDERER_VERSIONS)).toEqual(
+      expect.arrayContaining(['@react-pdf/reconciler', '@react-pdf/fns']),
+    )
+    // Only 0.5.8 is tested (RFC-0032 §16 item 6): the floor says so everywhere.
+    expect(manifest.peerDependencies['@strutvane/framework']).toBe('^0.5.8')
+    expect(manifest.strutvane.framework).toBe('^0.5.8')
+    expect(manifest.strutvane.compat).toBe('^0.5.8')
+  })
+})

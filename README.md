@@ -1,13 +1,13 @@
 # strutvane-pdf
 
-> **Status: 0.1 in development** (branch `feat/pdf-0.1`, not on npm yet). Design: hub [RFC-0032](https://github.com/vishwajit-vm/strutvane/blob/rfc/pdf/docs/rfcs/0032-pdf.md) (draft).
+> **Status: 0.1 in development** (branch `feat/pdf-0.1`, not on npm yet). Design: hub [RFC-0032](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0032-pdf.md) (accepted, hub#94).
 
 **PDFs** (invoices, reports) from React templates for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps, in the spirit of barryvdh/laravel-dompdf, without a headless browser.
 
 | | |
 |---|---|
 | Package | `@strutvane/pdf` |
-| Needs | `@strutvane/framework` `^0.5.0` and `react` `^19` (peers) |
+| Needs | `@strutvane/framework` `^0.5.8` and `react` `^19` (peers); Node `>=24.3` |
 | Renderer | `@react-pdf/renderer` 4.9.2 (pure JavaScript, no browser, no native binary, no install script) |
 | License | MIT |
 
@@ -16,7 +16,7 @@
 - `pdf().render(Template, props)`: a PDF's bytes and page count, from a React template made of PDF primitives (`Document`, `Page`, `View`, `Text`, `Image`, `Link`, `Svg`…).
 - `pdf().download(...)` / `pdfResponse(...)`: a download with safe headers (`Content-Disposition` with an ASCII and a UTF-8 file name, `nosniff`, `no-store`).
 - `pdf().store(...)`: a private file on a framework disk, inside the current team's folder in a tenancy app. Outside a team's context, keys under the framework's `tenants/` folder are refused (run the work inside the team instead).
-- `pdf().queue(...)`: a registered template rendered on a queue worker and stored.
+- `pdf().queue(...)`: a registered template rendered on a queue worker (job `pdf.render`) and stored.
 - Limits on pages, bytes, elements, text, images, time, memory and concurrent renders. Renders run in worker threads, so a slow document never blocks the app's requests, and one that passes its time or memory limit is stopped for real.
 - **Nothing is fetched or read while rendering**: images are bytes, fonts are files read once at boot.
 - **Only known props reach the renderer**: each element accepts a fixed list of props with checked values, so data can't add actions, scripts or form fields to the file.
@@ -72,7 +72,7 @@ Rules, all checked before rendering (`pdf_content_refused` lists every problem a
 ## App code
 
 ```ts
-import { isPdfError, pdf, problemResponse } from '@strutvane/pdf'
+import { isPdfError, pdf } from '@strutvane/pdf'
 
 // A download, from the app's own route (which decides who may see the invoice)
 router.get('/invoices/{id}/pdf', async (ctx) => {
@@ -92,7 +92,9 @@ pdf().template('invoice', InvoicePdf)
 await pdf().queue('invoice', props, { key: 'invoices/inv-0042.pdf', images: { logo: 'branding/logo.png' } })
 ```
 
-Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems): `pdf_content_refused` 422, `pdf_too_large` 413, `pdf_timeout` and `pdf_busy` 503 (with `Retry-After`), `pdf_template_invalid`, `pdf_template_failed`, `pdf_render_failed`, `pdf_invalid_target` 500. `problemResponse(error)` answers with one.
+Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems): `pdf_content_refused` 422, `pdf_too_large` 413, `pdf_timeout` and `pdf_busy` 503 (with `Retry-After`), `pdf_template_invalid`, `pdf_template_failed`, `pdf_render_failed`, `pdf_invalid_target` 500. `pdf().problem(error)` answers with one in the request's locale; for every PDF error at once, add `exceptions.render(PdfError, (error) => pdf().problem(error))` in `bootstrap/app.ts`.
+
+**Messages.** Every title, detail, hint and issue message is a `pdf.*` key of the package's message catalog (ICU placeholders such as `{max}`), registered by the provider. Reword any of them, in any locale, in the app's own `lang/<locale>/` files: for example `'pdf.too_large.title': 'This document is too big'` or `'pdf.issue.image_too_large': 'Images may be {max} bytes at most.'`. `error.message` and `error.hint` stay English, for logs. When a render fails in the renderer (`pdf_render_failed`), the app log (module `pdf`) names the renderer's error type, never its message.
 
 ## Config (`config/pdf.ts`)
 
@@ -119,11 +121,21 @@ Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems)
 
 Helvetica, Times and Courier need no setup.
 
+## Security notes
+
+- **`pdf().image(key)` is not an authorization check.** It reads any key on the disk (inside the current team's folder in a tenancy app). Never pass a key a user chose without checking that they may see that file.
+- **Queued props are stored signed, not encrypted.** The queue signs each job so it can't be changed, but its data (the props) sits readable in the queue's storage until the job runs. Pass ids, not personal data: load the record on the worker, or pass only what the document needs.
+- **A public disk is warned about at boot.** `store()` writes private files, but a disk that is public (named `public`, or with `visibility: 'public'` or a `public` setting in `config/filesystems.ts`) is served by URL. Point `disk` in `config/pdf.ts` at a private disk.
+- **The renderer stays in the worker.** The app's thread loads only `@react-pdf/primitives` (element names): pdfkit, the layout engine, the reconciler and react-pdf's global `Font` store load only in the render worker.
+
 ## Known limits of 0.1
 
 - The first render in a process starts a worker, which loads the renderer (about a second on a quiet machine). Workers are reused and stop after 30 s idle.
 - A JPEG whose header passes the checks but whose data is corrupt is dropped by react-pdf instead of failing the render (the worker's console is silenced, so its warning goes nowhere).
-- `@react-pdf/*` and `pdfkit` are pinned exactly; the worker refuses to render with any other version (`pdf_render_failed` names it), because the checks were written against these.
+- `@react-pdf/*` (including `reconciler` and `fns`), `pdfkit`, `png-js` and `jay-peg` are pinned exactly; the worker refuses to render with any other version (`pdf_render_failed` names it), because the checks were written against these.
+- Only one driver ships (`react-pdf`). Later drivers (for example an HTML one) will ship inside this package, so the checks and pins stay in one place; an app can still add its own with `pdf().extend(driver)`.
+- `@strutvane/framework` `^0.5.8`: only 0.5.8 is tested, so the floor is 0.5.8.
+- Node `>=24.3`: the ecosystem's packaging gate (hub `docs/19`, R5) sets this floor for every package; it is a Node 24 release, within the Node 24 minimum of decision D3.
 
 ## Development
 
