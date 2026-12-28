@@ -26,7 +26,8 @@ Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE).
 - Tests: 20 files, 279 passing locally *(agent-reported until the coordinator re-runs)*.
 
 ## Next
-- Update RFC-0032 (hub `rfc/pdf`) for the hardening round; gate 3x under the lane lock; re-review; package PR (held until RFC-0032 is accepted).
+- Gate 3x green at f55cbc3 under the lane-a lock (2026-12-29 00:17–00:19 IST: npm ci, then `npm run ci` 279 passed each run, coverage 98.23/94.4/98.57/99.18) *(agent-reported until the coordinator re-runs)*.
+- Package PR open, held until RFC-0032 (hub#94) is accepted. Then: coordinator gate 3x, CI on the three OSes, tooling manifest target for `pdf`, npm trusted publisher + `RELEASE_ENABLED` (the lead).
 
 ## Framework gaps (RFC-0032 §10)
 1. No storage `isPrivate`/visibility read; 2. no ranged read (image reads stream and stop at the limit); 3. no exception-renderer registry for add-ons (`problemResponse` / `bootstrap/app.ts` instead; codes are registered with `ErrorRegistryToken`); 4. no `JobRegistryToken` (the job is registered on `QueueManagerToken.jobs`); 5. tenancy for reads relies on `currentTenant()` + `StorageManager.forTenant`; 6. no public "is tenancy on" accessor (the ORM setting isn't exported), so the tenants'-folder refusal applies in every app; no way to ask for the tenants' root (derived from `tenantPrefix`).
