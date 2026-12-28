@@ -20,7 +20,16 @@ import { PageNumber } from '../src/page-number.ts'
 import { Document, Image, ImageBackground, Link, Page, Svg, Text, View } from '../src/primitives.ts'
 import { renderTree } from '../src/render/tree.ts'
 import { expandDocument } from '../src/template/expand.ts'
-import { makeService, onePage, pdfSyntax, pdfText, png, tempDir } from './helpers/fixtures.ts'
+import {
+  makeService,
+  onePage,
+  pdfSyntax,
+  pdfText,
+  png,
+  tempDir,
+  twoHeaders,
+  zlibBomb,
+} from './helpers/fixtures.ts'
 
 let server: Server
 let base = ''
@@ -311,6 +320,25 @@ describe('huge documents', () => {
     await expect(
       service.render(() => onePage(h(Text, { style: { fontSize: 48 } }, 'word '.repeat(1900))), {}),
     ).rejects.toMatchObject({ code: 'pdf_too_large' })
+  })
+
+  it('refuses a PNG with a second header claiming a huge size', async () => {
+    const codes = await refusedCodes(() => onePage(h(Image, { src: twoHeaders(6000, 6000) })))
+    expect(codes).toEqual(['image_format'])
+  })
+
+  it('refuses a PNG whose data inflates far past its header, before decoding it', async () => {
+    const { service } = makeService()
+    const bomb = zlibBomb(64 * 1024 * 1024)
+    expect(bomb.length).toBeLessThan(200_000)
+    const started = performance.now()
+    await expect(
+      service.render(
+        () => onePage(...Array.from({ length: 20 }, (_, i) => h(Image, { key: i, src: bomb }))),
+        {},
+      ),
+    ).rejects.toMatchObject({ code: 'pdf_content_refused' })
+    expect(performance.now() - started).toBeLessThan(30_000)
   })
 
   it('refuses a picture whose header claims a huge size', async () => {

@@ -2,10 +2,25 @@
  * Image sniffing and data: URLs: real headers, malformed and hostile bytes (fuzzed: the parser
  * never throws and never reports a size it didn't read).
  */
+
+import { deflateSync } from 'node:zlib'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { decodeDataImage, sniffImage } from '../src/template/images.ts'
-import { dataUri, jpegHeader, png } from './helpers/fixtures.ts'
+import { decodeDataImage, inspectPng, pngDataFits, sniffImage } from '../src/template/images.ts'
+import {
+  chunk,
+  dataUri,
+  ihdr,
+  jpegHeader,
+  PNG_SIGNATURE,
+  png,
+  twoHeaders,
+  zlibBomb,
+} from './helpers/fixtures.ts'
+
+const pngOf = (...chunks: Buffer[]) => Buffer.concat([PNG_SIGNATURE, ...chunks])
+const IEND = chunk('IEND', new Uint8Array())
+const idat = (bytes: number) => chunk('IDAT', deflateSync(Buffer.alloc(bytes)))
 
 describe('sniffImage', () => {
   it('reads PNG and JPEG sizes', () => {
@@ -68,6 +83,97 @@ describe('sniffImage', () => {
         }
       }),
       { numRuns: 2000 },
+    )
+  })
+})
+
+describe('inspectPng', () => {
+  it('reads the structure and the exact inflated size, interlaced too', () => {
+    expect(inspectPng(png(7, 9))).toMatchObject({ width: 7, height: 9, inflatedSize: 9 * (1 + 21) })
+    // 16-bit grey with alpha: 4 bytes per pixel.
+    expect(
+      inspectPng(pngOf(chunk('IHDR', ihdr(3, 2, { depth: 16, colourType: 4 })), idat(1), IEND))
+        ?.inflatedSize,
+    ).toBe(2 * (1 + 12))
+    // 1-bit grey packs 8 pixels a byte.
+    expect(
+      inspectPng(pngOf(chunk('IHDR', ihdr(9, 1, { depth: 1, colourType: 0 })), idat(1), IEND))
+        ?.inflatedSize,
+    ).toBe(3)
+    // Adam7 on 1×1: only the first pass has a pixel.
+    expect(
+      inspectPng(pngOf(chunk('IHDR', ihdr(1, 1, { interlace: 1 })), idat(1), IEND))?.inflatedSize,
+    ).toBe(4)
+    // Adam7 on 8×8 RGB: the seven passes' rows add up.
+    expect(
+      inspectPng(pngOf(chunk('IHDR', ihdr(8, 8, { interlace: 1 })), idat(1), IEND))?.inflatedSize,
+    ).toBe(1 * 4 + 1 * 4 + 1 * 7 + 2 * 7 + 2 * 13 + 4 * 13 + 4 * 25)
+    const two = pngOf(
+      chunk('IHDR', ihdr(1, 1)),
+      idat(4),
+      chunk('tEXt', Buffer.from('a\0b')),
+      idat(0),
+      IEND,
+    )
+    expect(inspectPng(two)?.data).toHaveLength(2)
+  })
+
+  it('refuses a second header, animation chunks, trailing bytes, no data, bad fields', () => {
+    expect(inspectPng(twoHeaders(6000, 6000))).toBeUndefined()
+    expect(sniffImage(twoHeaders(6000, 6000))).toBeUndefined()
+    for (const type of ['acTL', 'fcTL', 'fdAT'])
+      expect(
+        inspectPng(pngOf(chunk('IHDR', ihdr(1, 1)), chunk(type, Buffer.alloc(8)), idat(4), IEND)),
+      ).toBeUndefined()
+    expect(inspectPng(Buffer.concat([png(1, 1), Buffer.from([0])]))).toBeUndefined()
+    expect(inspectPng(Buffer.concat([png(1, 1), IEND]))).toBeUndefined()
+    expect(inspectPng(pngOf(chunk('IHDR', ihdr(1, 1)), IEND))).toBeUndefined()
+    expect(inspectPng(pngOf(chunk('IHDR', ihdr(1, 1)), idat(4)))).toBeUndefined()
+    expect(
+      inspectPng(
+        pngOf(chunk('tEXt', Buffer.from('a\0b')), chunk('IHDR', ihdr(1, 1)), idat(4), IEND),
+      ),
+    ).toBeUndefined()
+    for (const fields of [
+      { colourType: 1 },
+      { colourType: 2, depth: 4 },
+      { colourType: 3, depth: 16 },
+      { colourType: 6, depth: 1 },
+      { interlace: 2 },
+    ])
+      expect(inspectPng(pngOf(chunk('IHDR', ihdr(1, 1, fields)), idat(4), IEND))).toBeUndefined()
+    const compression = ihdr(1, 1)
+    compression[10] = 1
+    expect(inspectPng(pngOf(chunk('IHDR', compression), idat(4), IEND))).toBeUndefined()
+    const filter = ihdr(1, 1)
+    filter[11] = 1
+    expect(inspectPng(pngOf(chunk('IHDR', filter), idat(4), IEND))).toBeUndefined()
+    expect(inspectPng(jpegHeader(1, 1))).toBeUndefined()
+  })
+})
+
+describe('pngDataFits', () => {
+  it('accepts honest images and JPEGs', () => {
+    expect(pngDataFits(png(40, 30))).toBe(true)
+    expect(pngDataFits(jpegHeader(10, 10))).toBe(true)
+  })
+
+  it('refuses data that inflates past the header, corrupt data, and broken structure', () => {
+    expect(pngDataFits(zlibBomb(8 * 1024 * 1024))).toBe(false)
+    expect(
+      pngDataFits(pngOf(chunk('IHDR', ihdr(1, 1)), chunk('IDAT', Buffer.from('not zlib')), IEND)),
+    ).toBe(false)
+    expect(pngDataFits(twoHeaders(100, 100))).toBe(false)
+  })
+
+  it('never throws (fuzzed)', () => {
+    fc.assert(
+      fc.property(fc.uint8Array({ maxLength: 120 }), (tail) => {
+        const bytes = pngOf(chunk('IHDR', ihdr(2, 2)), chunk('IDAT', tail), IEND)
+        expect(typeof pngDataFits(bytes)).toBe('boolean')
+        expect(typeof pngDataFits(new Uint8Array([...PNG_SIGNATURE, ...tail]))).toBe('boolean')
+      }),
+      { numRuns: 500 },
     )
   })
 })

@@ -2,6 +2,9 @@
  * Render an expanded, checked {@link PdfNode} tree with react-pdf, in the current thread. The
  * default driver runs this inside a worker (`render/worker.ts`); tests run it directly.
  *
+ * Before layout, every distinct PNG's data is inflated with a cap at the size its header
+ * implies ({@link pngDataFits}): the decoder react-pdf uses has no output limit of its own.
+ *
  * The page count comes from react-pdf's `onRender` callback, which receives the finished layout.
  * If a react-pdf update ever stops reporting it, the render fails closed (`pdf_render_failed`)
  * rather than skip the page limit. Output is collected only up to `limits.maxBytes`.
@@ -15,6 +18,7 @@ import { assertNoFetchingFonts, loadFonts, type PdfFont } from '../fonts.ts'
 import type { PdfLimits } from '../limits.ts'
 import { formatPageNumber } from '../page-number.ts'
 import type { PdfNode } from '../template/expand.ts'
+import { pngDataFits } from '../template/images.ts'
 import { assertRendererVersions, installedVersions } from './versions.ts'
 
 /**
@@ -74,6 +78,7 @@ export async function renderTree(
     assertRendererVersions(installed)
     versionsChecked = true
   }
+  assertImagesFit(tree)
   loadFonts(fonts)
   assertNoFetchingFonts()
   let pages: number | undefined
@@ -124,6 +129,28 @@ export async function renderTree(
     })
   }
   return { bytes: new Uint8Array(Buffer.concat(chunks, size)), pages }
+}
+
+/** Refuse the render when a PNG's data would inflate past its header's size (each image once). */
+function assertImagesFit(tree: PdfNode): void {
+  const seen = new Set<Uint8Array>()
+  const visit = (node: PdfNode): void => {
+    const src = node.props['src']
+    if (
+      (node.type === 'IMAGE' || node.type === 'IMAGE_BACKGROUND') &&
+      src instanceof Uint8Array &&
+      !seen.has(src)
+    ) {
+      seen.add(src)
+      if (!pngDataFits(src))
+        throw new PdfError('pdf_content_refused', {
+          message: 'An image’s data is larger than its header says, or corrupt.',
+          hint: 'Re-save the image with an ordinary editor, or pass a JPEG.',
+        })
+    }
+    for (const child of node.children) if (typeof child !== 'string') visit(child)
+  }
+  visit(tree)
 }
 
 /**

@@ -31,6 +31,7 @@ import type { PdfLimits } from '../limits.ts'
 import { IMAGE_PRIMITIVES, PRIMITIVES, TEXT_PARENTS } from '../primitives.ts'
 import { decodeDataImage, sniffImage } from './images.ts'
 import { checkProps, UNSUPPORTED } from './props.ts'
+import { snapshot } from './snapshot.ts'
 
 /** How deep elements may nest (components included) before the template counts as too large. */
 export const MAX_DEPTH = 256
@@ -100,6 +101,12 @@ interface ElementLike {
 }
 
 /** Mutable counters of one expansion. */
+/** One distinct image, checked: its bytes (a private copy) and pixel count. */
+interface CheckedImage {
+  readonly bytes: Uint8Array
+  readonly pixels: number
+}
+
 interface State {
   readonly options: ExpandOptions
   nodes: number
@@ -107,7 +114,7 @@ interface State {
   imageBytes: number
   imagePixels: number
   /** One copy per image the app passed, so a logo used on every page crosses once. */
-  readonly copies: Map<Uint8Array | string, Uint8Array>
+  readonly images: Map<unknown, CheckedImage>
   readonly issues: ValidationIssue[]
 }
 
@@ -134,7 +141,7 @@ export function expandDocument(root: ReactNode, options: ExpandOptions): Expande
     textLength: 0,
     imageBytes: 0,
     imagePixels: 0,
-    copies: new Map(),
+    images: new Map(),
     issues: [],
   }
   const out = resolve(root, { path: [], parent: undefined, inSvg: false }, 0, state)
@@ -263,9 +270,10 @@ function primitive(
       `The document has more than ${state.options.limits.maxNodes} elements (limits.maxNodes).`,
     )
   const next: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(props)) {
+  // Copy first, then check the copy: what was checked is exactly what reaches the renderer.
+  for (const key of Object.keys(props)) {
     if (key === 'children' || key === 'key' || key === 'ref') continue
-    next[key] = value
+    next[key] = snapshot(props[key])
   }
   if (IMAGE_PRIMITIVES.has(type)) checkImage(next, path, state)
   state.issues.push(
@@ -289,15 +297,35 @@ function checkImage(next: Record<string, unknown>, path: readonly string[], stat
   delete next['source']
   delete next['src']
   const { limits } = state.options
-  let bytes: Uint8Array | undefined
   if (raw === undefined || raw === null) {
     state.issues.push(issue(path, 'image_missing'))
     return
   }
+  // Each distinct image (by reference, or by text for a data: URL) is decoded and checked once;
+  // later uses only add their pixels (the renderer decodes every use).
+  let checked = state.images.get(raw)
+  if (checked === undefined) {
+    const fresh = readImage(raw, path, state)
+    if (fresh === undefined) return
+    checked = fresh
+    state.images.set(raw, checked)
+  }
+  state.imagePixels += checked.pixels
+  if (state.imagePixels > limits.maxTotalImagePixels) {
+    state.issues.push(issue(path, 'images_too_many_pixels', { max: limits.maxTotalImagePixels }))
+    return
+  }
+  next['src'] = checked.bytes
+}
+
+/** Decode and check one image's bytes; record why when it is refused. */
+function readImage(raw: unknown, path: readonly string[], state: State): CheckedImage | undefined {
+  const { limits } = state.options
+  let bytes: Uint8Array
   if (raw instanceof Uint8Array) {
     if (raw.byteLength > limits.maxImageBytes) {
       state.issues.push(issue(path, 'image_too_large', { max: limits.maxImageBytes }))
-      return
+      return undefined
     }
     bytes = raw
   } else if (typeof raw === 'string' && raw.startsWith('data:')) {
@@ -308,43 +336,32 @@ function checkImage(next: Record<string, unknown>, path: readonly string[], stat
           ? issue(path, 'image_too_large', { max: limits.maxImageBytes })
           : issue(path, 'image_format'),
       )
-      return
+      return undefined
     }
     bytes = decoded.bytes
   } else {
     // URLs, paths, file: URLs, { uri } objects, functions, promises: anything react-pdf would
     // fetch, read or call.
     state.issues.push(issue(path, 'remote_image'))
-    return
+    return undefined
   }
   const info = sniffImage(bytes)
   if (info === undefined) {
     state.issues.push(issue(path, 'image_format'))
-    return
+    return undefined
   }
   const pixels = info.width * info.height
   if (pixels > limits.maxImagePixels) {
     state.issues.push(issue(path, 'image_too_many_pixels', { max: limits.maxImagePixels }))
-    return
+    return undefined
   }
-  // The renderer decodes every use of an image separately, so every use counts.
-  state.imagePixels += pixels
-  if (state.imagePixels > limits.maxTotalImagePixels) {
-    state.issues.push(issue(path, 'images_too_many_pixels', { max: limits.maxTotalImagePixels }))
-    return
+  state.imageBytes += bytes.byteLength
+  if (state.imageBytes > limits.maxTotalImageBytes) {
+    state.issues.push(issue(path, 'images_too_large', { max: limits.maxTotalImageBytes }))
+    return undefined
   }
-  let copy = state.copies.get(raw)
-  if (copy === undefined) {
-    state.imageBytes += bytes.byteLength
-    if (state.imageBytes > limits.maxTotalImageBytes) {
-      state.issues.push(issue(path, 'images_too_large', { max: limits.maxTotalImageBytes }))
-      return
-    }
-    // A copy: the app may reuse or change its buffer while the render runs.
-    copy = new Uint8Array(bytes)
-    state.copies.set(raw, copy)
-  }
-  next['src'] = copy
+  // A copy: the app may reuse or change its buffer while the render runs.
+  return { bytes: new Uint8Array(bytes), pixels }
 }
 
 function isElement(value: unknown): value is ElementLike {

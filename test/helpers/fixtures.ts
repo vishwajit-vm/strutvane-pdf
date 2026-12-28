@@ -62,7 +62,7 @@ export interface Harness {
 export function makeService(
   config: unknown = {},
   queue?: () => QueueAccess | undefined,
-  extra: Partial<Pick<PdfServiceOptions, 'tenancy' | 'driver'>> = {},
+  extra: Partial<Pick<PdfServiceOptions, 'driver'>> = {},
 ): Harness {
   const storage = createStorageManager({
     default: 'local',
@@ -103,7 +103,13 @@ function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0
 }
 
-function chunk(type: string, data: Uint8Array): Buffer {
+/**
+ * One PNG chunk (length, type, data, CRC).
+ *
+ * @example
+ * chunk('IEND', new Uint8Array())
+ */
+export function chunk(type: string, data: Uint8Array): Buffer {
   const head = Buffer.alloc(8)
   head.writeUInt32BE(data.length, 0)
   head.write(type, 4, 'ascii')
@@ -130,6 +136,66 @@ export function png(width = 2, height = 2, declared?: { width: number; height: n
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
     chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', new Uint8Array()),
+  ])
+}
+
+/** The PNG signature. */
+export const PNG_SIGNATURE: Buffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+/**
+ * An IHDR chunk's 13 bytes.
+ *
+ * @example
+ * ihdr(1, 1, { colourType: 6 })
+ */
+export function ihdr(
+  width: number,
+  height: number,
+  {
+    depth = 8,
+    colourType = 2,
+    interlace = 0,
+  }: { depth?: number; colourType?: number; interlace?: number } = {},
+): Buffer {
+  const data = Buffer.alloc(13)
+  data.writeUInt32BE(width, 0)
+  data.writeUInt32BE(height, 4)
+  data[8] = depth
+  data[9] = colourType
+  data[12] = interlace
+  return data
+}
+
+/**
+ * A 1×1 RGBA PNG whose data inflates to `inflated` bytes: a "zlib bomb" (tiny file, huge
+ * output) for the inflate-cap tests.
+ *
+ * @example
+ * zlibBomb(64 * 1024 * 1024)
+ */
+export function zlibBomb(inflated: number): Buffer {
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    chunk('IHDR', ihdr(1, 1, { colourType: 6 })),
+    chunk('IDAT', deflateSync(Buffer.alloc(inflated), { level: 9 })),
+    chunk('IEND', new Uint8Array()),
+  ])
+}
+
+/**
+ * A PNG whose first IHDR says 1×1 and a second says `width`×`height` (the decoder keeps the
+ * last one).
+ *
+ * @example
+ * twoHeaders(6000, 6000)
+ */
+export function twoHeaders(width: number, height: number): Buffer {
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    chunk('IHDR', ihdr(1, 1, { colourType: 6 })),
+    chunk('IHDR', ihdr(width, height, { colourType: 6 })),
+    chunk('IDAT', deflateSync(Buffer.alloc(5))),
     chunk('IEND', new Uint8Array()),
   ])
 }

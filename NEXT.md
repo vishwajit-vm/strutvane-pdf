@@ -14,14 +14,21 @@ Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE).
   - exact pins of `@react-pdf/{layout,render,image,font,primitives}` and `pdfkit`, checked at runtime;
   - queued renders retry only `pdf_busy` and non-package errors;
   - downloads always end in `.pdf`;
-  - tenancy apps: keys under the tenants' folder refused outside a tenant context.
-- Tests: 18 files, 256 passing locally *(agent-reported until the coordinator re-runs)*.
+  - keys under the tenants' folder refused outside a tenant context.
+- Second self-review round, each with regression tests:
+  - PNGs walked chunk by chunk (one `IHDR`, no animation chunks, nothing after `IEND`) and their data inflated with a cap at the header's size in the worker before layout;
+  - props copied as plain data before checks (`src/template/snapshot.ts`), so proxies/getters are read once and the tree is always clonable;
+  - each distinct image decoded once per expansion;
+  - pool: a failed render settles only after its worker stopped; a clone failure fails closed;
+  - more renderer packages pinned and checked (`png-js`, `jay-peg`, `@react-pdf/svg`, `stylesheet`, `textkit`);
+  - lone surrogates in download names; queue timeout must outlast the render timeout; font list keys computed once.
+- Tests: 20 files, 276 passing locally *(agent-reported until the coordinator re-runs)*.
 
 ## Next
 - Update RFC-0032 (hub `rfc/pdf`) for the hardening round; gate 3x under the lane lock; re-review; package PR (held until RFC-0032 is accepted).
 
 ## Framework gaps (RFC-0032 §10)
-1. No storage `isPrivate`/visibility read; 2. no ranged read (image reads stream and stop at the limit); 3. no exception-renderer registry for add-ons (`problemResponse` / `bootstrap/app.ts` instead; codes are registered with `ErrorRegistryToken`); 4. no `JobRegistryToken` (the job is registered on `QueueManagerToken.jobs`); 5. tenancy for reads relies on `currentTenant()` + `StorageManager.forTenant`; 6. no framework flag for "tenancy on" (the provider reads `config/tenancy.ts` `enabled`) and no way to ask a disk for the tenants' root (derived from `tenantPrefix`).
+1. No storage `isPrivate`/visibility read; 2. no ranged read (image reads stream and stop at the limit); 3. no exception-renderer registry for add-ons (`problemResponse` / `bootstrap/app.ts` instead; codes are registered with `ErrorRegistryToken`); 4. no `JobRegistryToken` (the job is registered on `QueueManagerToken.jobs`); 5. tenancy for reads relies on `currentTenant()` + `StorageManager.forTenant`; 6. no public "is tenancy on" accessor (the ORM setting isn't exported), so the tenants'-folder refusal applies in every app; no way to ask for the tenants' root (derived from `tenantPrefix`).
 
 ## How to verify
 - `npm ci` then `npm run ci`.

@@ -45,6 +45,8 @@ describe('contentDisposition', () => {
     ['Q1.final', 'Q1.final.pdf'],
     ['report.html', 'report.html.pdf'],
     ['scan.PDF', 'scan.PDF'],
+    ['a\uD800b.pdf', null],
+    ['\uDFFF', null],
     ['a"b.pdf', 'a_b.pdf'],
     ['a\\b;c%d.pdf', null],
     ['Invoice — März.pdf', 'Invoice _ M_rz.pdf'],

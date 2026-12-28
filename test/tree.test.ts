@@ -7,6 +7,7 @@ import { Readable } from 'node:stream'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_LIMITS } from '../src/limits.ts'
+import { png, zlibBomb } from './helpers/fixtures.ts'
 
 interface Behaviour {
   pages: number | undefined
@@ -164,6 +165,26 @@ describe('turning the tree back into elements', () => {
     const render = number?.['render'] as (page: object) => string
     expect(render({ pageNumber: 1, totalPages: 2 })).toBe('1/2')
     expect(plain?.['children']).toBe('plain')
+  })
+})
+
+describe('image data', () => {
+  it('refuses a PNG whose data inflates past its header, before layout', async () => {
+    behaviour.chunks = ['%PDF-']
+    delete behaviour.element
+    const image = (src: Uint8Array) => ({ type: 'IMAGE', props: { src }, children: [] })
+    const tree = (src: Uint8Array) => ({
+      type: 'DOCUMENT',
+      props: {},
+      children: [{ type: 'PAGE', props: {}, children: [image(src), image(src)] }],
+    })
+    await expect(
+      renderTree(tree(zlibBomb(4 * 1024 * 1024)), { limits: DEFAULT_LIMITS, fonts: [] }),
+    ).rejects.toMatchObject({ code: 'pdf_content_refused' })
+    expect(behaviour.element).toBeUndefined()
+    await expect(
+      renderTree(tree(png(4, 4)), { limits: DEFAULT_LIMITS, fonts: [] }),
+    ).resolves.toMatchObject({ pages: 1 })
   })
 })
 

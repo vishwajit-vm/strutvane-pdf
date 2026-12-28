@@ -75,8 +75,8 @@ describe('store', () => {
     expect(error.issues[0]?.code).toBe('image_not_found')
   })
 
-  it("refuses tenants' keys outside a tenant context when the app uses tenancy", async () => {
-    const { service, storage } = makeService({}, undefined, { tenancy: true })
+  it("refuses tenants' keys outside a tenant context", async () => {
+    const { service, storage } = makeService()
     const theirs = `${tenantPrefix(TENANT_B)}invoices/1.pdf`.replace('//', '/')
     await storage.disk().put(theirs.replace(/\.pdf$/, '.png'), png(2, 2))
     for (const key of [theirs, theirs.toUpperCase()]) {
@@ -93,10 +93,6 @@ describe('store', () => {
       runWithTenant(TENANT_A, () =>
         service.store(LinesPdf, { lines: ['a'] }, { key: 'tenants/own-folder.pdf' }),
       ),
-    ).resolves.toBeDefined()
-    const plain = makeService()
-    await expect(
-      plain.service.store(LinesPdf, { lines: ['a'] }, { key: theirs }),
     ).resolves.toBeDefined()
   })
 

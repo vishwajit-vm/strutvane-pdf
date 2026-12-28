@@ -15,26 +15,37 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { PdfError } from '../errors.ts'
 
-/** Package → the exact version the checks were written against. */
-export const RENDERER_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
-  '@react-pdf/renderer': '4.9.2',
-  '@react-pdf/layout': '5.2.2',
-  '@react-pdf/render': '4.7.2',
-  '@react-pdf/image': '3.1.3',
-  '@react-pdf/font': '4.2.0',
-  '@react-pdf/primitives': '4.4.0',
-  pdfkit: '0.21.0',
-})
+/**
+ * Each package the checks rely on: a label, the package name, the package that requires it (its
+ * copy is the one resolved from there, as Node would), and the exact version. A package required
+ * from two places is checked from both, since npm may install two copies.
+ */
+const PACKAGES: readonly (readonly [
+  label: string,
+  name: string,
+  parent: string | undefined,
+  version: string,
+])[] = [
+  ['@react-pdf/renderer', '@react-pdf/renderer', undefined, '4.9.2'],
+  ['@react-pdf/layout', '@react-pdf/layout', '@react-pdf/renderer', '5.2.2'],
+  ['@react-pdf/render', '@react-pdf/render', '@react-pdf/renderer', '4.7.2'],
+  ['@react-pdf/font', '@react-pdf/font', '@react-pdf/renderer', '4.2.0'],
+  ['@react-pdf/primitives', '@react-pdf/primitives', '@react-pdf/renderer', '4.4.0'],
+  ['pdfkit', 'pdfkit', '@react-pdf/renderer', '0.21.0'],
+  ['@react-pdf/image', '@react-pdf/image', '@react-pdf/layout', '3.1.3'],
+  ['@react-pdf/stylesheet', '@react-pdf/stylesheet', '@react-pdf/layout', '6.3.4'],
+  ['@react-pdf/textkit', '@react-pdf/textkit', '@react-pdf/layout', '7.1.0'],
+  ['@react-pdf/textkit (render)', '@react-pdf/textkit', '@react-pdf/render', '7.1.0'],
+  ['@react-pdf/svg', '@react-pdf/svg', '@react-pdf/image', '1.1.1'],
+  ['png-js', 'png-js', '@react-pdf/image', '3.2.0'],
+  ['png-js (pdfkit)', 'png-js', 'pdfkit', '3.2.0'],
+  ['jay-peg', 'jay-peg', '@react-pdf/image', '1.1.2'],
+]
 
-/** Who requires each package: resolution starts from its parent, as Node's would. */
-const PARENT: Readonly<Record<string, string>> = {
-  '@react-pdf/layout': '@react-pdf/renderer',
-  '@react-pdf/render': '@react-pdf/renderer',
-  '@react-pdf/font': '@react-pdf/renderer',
-  '@react-pdf/primitives': '@react-pdf/renderer',
-  pdfkit: '@react-pdf/renderer',
-  '@react-pdf/image': '@react-pdf/layout',
-}
+/** Label → the exact version the checks were written against. */
+export const RENDERER_VERSIONS: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(PACKAGES.map(([label, , , version]) => [label, version])),
+)
 
 /**
  * The installed versions, as react-pdf itself would load them.
@@ -43,20 +54,26 @@ const PARENT: Readonly<Record<string, string>> = {
  * installedVersions()['@react-pdf/layout'] // '5.2.2'
  */
 export function installedVersions(from: string = import.meta.url): Record<string, string> {
+  // Package name → its package.json, per parent package.json it was resolved from.
   const files = new Map<string, string>()
-  const locate = (name: string): string => {
-    const known = files.get(name)
+  const locate = (name: string, parent: string | undefined): string => {
+    const base = parent === undefined ? from : locate(parent, parentOf(parent))
+    const cacheKey = `${base}\u0000${name}`
+    const known = files.get(cacheKey)
     if (known !== undefined) return known
-    const parent = PARENT[name]
-    const require = createRequire(parent === undefined ? from : locate(parent))
-    const file = manifestOf(name, require.resolve(name))
-    files.set(name, file)
+    const file = manifestOf(name, createRequire(base).resolve(name))
+    files.set(cacheKey, file)
     return file
   }
   const out: Record<string, string> = {}
-  for (const name of Object.keys(RENDERER_VERSIONS))
-    out[name] = read(locate(name)).version ?? 'unknown'
+  for (const [label, name, parent] of PACKAGES)
+    out[label] = read(locate(name, parent)).version ?? 'unknown'
   return out
+}
+
+/** The parent of a package listed under its own name (the first entry for it). */
+function parentOf(name: string): string | undefined {
+  return PACKAGES.find(([label]) => label === name)?.[2]
 }
 
 function read(file: string): { readonly name?: string; readonly version?: string } {

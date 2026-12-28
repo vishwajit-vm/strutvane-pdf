@@ -100,7 +100,7 @@ export function resolveSettings(input: unknown): PdfSettings {
     fonts: fonts(raw['fonts']),
     links: links(raw['links']),
     limits: resolveLimits(raw['limits']),
-    queue: queue(raw['queue']),
+    queue: queue(raw['queue'], resolveLimits(raw['limits']).timeoutMs),
   })
 }
 
@@ -180,8 +180,19 @@ function links(raw: unknown): { readonly schemes: readonly string[] } {
   return Object.freeze({ schemes: Object.freeze([...new Set(schemes as string[])]) })
 }
 
-function queue(raw: unknown): PdfQueueSettings {
-  const defaults: PdfQueueSettings = { connection: null, queue: null, tries: 3, timeout: 120 }
+/**
+ * The queue settings. The job's timeout must outlast the render's (`limits.timeoutMs`): when the
+ * queue aborts first, the abort isn't a package error, so the job would be retried and a document
+ * that is merely slow would spend the worker's time `tries` times. The default leaves 30 s.
+ */
+function queue(raw: unknown, renderTimeoutMs: number): PdfQueueSettings {
+  const floor = Math.ceil(renderTimeoutMs / 1000) + 30
+  const defaults: PdfQueueSettings = {
+    connection: null,
+    queue: null,
+    tries: 3,
+    timeout: Math.min(3600, Math.max(120, floor)),
+  }
   if (raw === undefined) return Object.freeze(defaults)
   if (!isPlainObject(raw)) throw setting('queue', 'an object')
   for (const key of Object.keys(raw))
@@ -191,7 +202,13 @@ function queue(raw: unknown): PdfQueueSettings {
     connection: name(raw['connection'], 'queue.connection') ?? null,
     queue: name(raw['queue'], 'queue.queue') ?? null,
     tries: whole(raw['tries'], 'queue.tries', 1, 25, defaults.tries),
-    timeout: whole(raw['timeout'], 'queue.timeout', 1, 3600, defaults.timeout),
+    timeout: whole(
+      raw['timeout'],
+      'queue.timeout',
+      Math.ceil(renderTimeoutMs / 1000) + 1,
+      3600,
+      defaults.timeout,
+    ),
   })
 }
 

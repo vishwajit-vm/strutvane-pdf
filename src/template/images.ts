@@ -4,11 +4,18 @@
  * anything decodes them. A 20 KB PNG can declare 100,000 × 100,000 pixels; pdfkit would inflate
  * it (for transparency) into tens of gigabytes.
  *
+ * A PNG's header alone is not enough: the decoder react-pdf uses (png-js) reads every `IHDR`
+ * chunk and keeps the last, and inflates the image data with no output limit. So a PNG is walked
+ * chunk by chunk ({@link inspectPng}: exactly one `IHDR`, first; no animation chunks; nothing
+ * after `IEND`), and before a render its data is inflated with a cap at the size the header
+ * implies ({@link pngDataFits}), so what is decoded is what was counted.
+ *
  * These are small, strict parsers that never trust a length field past the buffer's end; they
  * are fuzzed in `test/images.test.ts`.
  *
  * @module
  */
+import { inflateSync } from 'node:zlib'
 
 /**
  * What the header says about an image.
@@ -37,18 +44,153 @@ export function sniffImage(bytes: Uint8Array): ImageInfo | undefined {
   return undefined
 }
 
-/** PNG: the first chunk must be `IHDR` (13 bytes), whose first 8 bytes are width and height. */
 function png(bytes: Uint8Array): ImageInfo | undefined {
-  if (bytes.length < 33) return undefined
+  const info = inspectPng(bytes)
+  return info === undefined ? undefined : { format: 'png', width: info.width, height: info.height }
+}
+
+/**
+ * A PNG's structure, as {@link inspectPng} reads it.
+ *
+ * @example
+ * inspectPng(bytes)?.inflatedSize // 12_040
+ */
+export interface PngStructure {
+  readonly width: number
+  readonly height: number
+  /** The image data (`IDAT` chunks, in order). */
+  readonly data: readonly Uint8Array[]
+  /** The exact size the data must inflate to, from the header (filter bytes included). */
+  readonly inflatedSize: number
+}
+
+/** Channels per pixel by colour type, with the bit depths each allows. */
+const COLOUR_TYPES: ReadonlyMap<number, { channels: number; depths: readonly number[] }> = new Map([
+  [0, { channels: 1, depths: [1, 2, 4, 8, 16] }],
+  [2, { channels: 3, depths: [8, 16] }],
+  [3, { channels: 1, depths: [1, 2, 4, 8] }],
+  [4, { channels: 2, depths: [8, 16] }],
+  [6, { channels: 4, depths: [8, 16] }],
+])
+
+/** Animated PNG chunks: frames with their own sizes and data, which the header doesn't cover. */
+const REFUSED_CHUNKS: ReadonlySet<string> = new Set(['acTL', 'fcTL', 'fdAT'])
+
+/** Adam7 passes: [x start, y start, x step, y step]. */
+const ADAM7 = [
+  [0, 0, 8, 8],
+  [4, 0, 8, 8],
+  [0, 4, 4, 8],
+  [2, 0, 4, 4],
+  [0, 2, 2, 4],
+  [1, 0, 2, 2],
+  [0, 1, 1, 2],
+] as const
+
+/**
+ * Walk a PNG's chunks strictly: the signature, then exactly one `IHDR` (first, 13 bytes, a valid
+ * colour type / bit depth / method combination), at least one `IDAT`, no animation chunks, and
+ * `IEND` as the very last bytes. `undefined` for anything else.
+ *
+ * @example
+ * inspectPng(readFileSync('logo.png'))?.width // 120
+ */
+export function inspectPng(bytes: Uint8Array): PngStructure | undefined {
+  if (!PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) return undefined
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const length = view.getUint32(8)
-  const type = String.fromCharCode(bytes[12] ?? 0, bytes[13] ?? 0, bytes[14] ?? 0, bytes[15] ?? 0)
-  if (length !== 13 || type !== 'IHDR') return undefined
-  const width = view.getUint32(16)
-  const height = view.getUint32(20)
+  const data: Uint8Array[] = []
+  let header:
+    | { width: number; height: number; bitsPerPixel: number; interlaced: boolean }
+    | undefined
+  let offset = 8
+  while (offset + 12 <= bytes.length) {
+    const length = view.getUint32(offset)
+    const type = String.fromCharCode(
+      bytes[offset + 4] ?? 0,
+      bytes[offset + 5] ?? 0,
+      bytes[offset + 6] ?? 0,
+      bytes[offset + 7] ?? 0,
+    )
+    const start = offset + 8
+    const end = start + length
+    if (end + 4 > bytes.length) return undefined
+    if (header === undefined) {
+      if (type !== 'IHDR' || length !== 13) return undefined
+      header = ihdr(view, start)
+      if (header === undefined) return undefined
+    } else if (type === 'IHDR' || REFUSED_CHUNKS.has(type)) return undefined
+    else if (type === 'IDAT') data.push(bytes.subarray(start, end))
+    else if (type === 'IEND') {
+      if (end + 4 !== bytes.length || data.length === 0) return undefined
+      return {
+        width: header.width,
+        height: header.height,
+        data,
+        inflatedSize: inflatedSize(header),
+      }
+    }
+    offset = end + 4
+  }
+  return undefined
+}
+
+function ihdr(
+  view: DataView,
+  at: number,
+): { width: number; height: number; bitsPerPixel: number; interlaced: boolean } | undefined {
+  const width = view.getUint32(at)
+  const height = view.getUint32(at + 4)
+  const depth = view.getUint8(at + 8)
+  const colour = COLOUR_TYPES.get(view.getUint8(at + 9))
+  const [compression, filter, interlace] = [
+    view.getUint8(at + 10),
+    view.getUint8(at + 11),
+    view.getUint8(at + 12),
+  ]
   // The PNG spec caps each side at 2^31 - 1.
   if (width === 0 || height === 0 || width > 0x7fffffff || height > 0x7fffffff) return undefined
-  return { format: 'png', width, height }
+  if (colour === undefined || !colour.depths.includes(depth)) return undefined
+  if (compression !== 0 || filter !== 0 || (interlace !== 0 && interlace !== 1)) return undefined
+  return { width, height, bitsPerPixel: colour.channels * depth, interlaced: interlace === 1 }
+}
+
+/** Bytes of inflated data: per scanline, one filter byte plus the packed pixels. */
+function inflatedSize(header: {
+  width: number
+  height: number
+  bitsPerPixel: number
+  interlaced: boolean
+}): number {
+  const rows = (width: number, height: number): number =>
+    width === 0 || height === 0 ? 0 : height * (1 + Math.ceil((width * header.bitsPerPixel) / 8))
+  if (!header.interlaced) return rows(header.width, header.height)
+  let total = 0
+  for (const [x, y, dx, dy] of ADAM7)
+    total += rows(Math.ceil((header.width - x) / dx), Math.ceil((header.height - y) / dy))
+  return total
+}
+
+/**
+ * Does a PNG's image data inflate to no more than its header implies? Inflating stops at that
+ * size, so a "zlib bomb" (a few kilobytes that inflate to gigabytes) costs at most what an honest
+ * image of the same header would. A JPEG (embedded as is, never decoded) always fits.
+ *
+ * @example
+ * pngDataFits(bytes) // false for a 1×1 PNG whose data inflates to 400 MiB
+ */
+export function pngDataFits(bytes: Uint8Array): boolean {
+  if (!PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) return true
+  const structure = inspectPng(bytes)
+  if (structure === undefined) return false
+  try {
+    inflateSync(Buffer.concat(structure.data), {
+      maxOutputLength: Math.max(1, structure.inflatedSize),
+    })
+    return true
+  } catch {
+    // Too large (ERR_BUFFER_TOO_LARGE) or corrupt: either way, not rendered.
+    return false
+  }
 }
 
 /**

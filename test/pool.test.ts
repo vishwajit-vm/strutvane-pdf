@@ -4,8 +4,9 @@
  * exits fail closed, odd replies are not trusted), and the real worker renders, is reused, and
  * keeps the main thread free while it lays out.
  */
+import { Worker } from 'node:worker_threads'
 import { createElement as h } from 'react'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { reactPdfDriver } from '../src/driver.ts'
 import type { PdfFont } from '../src/fonts.ts'
 import { DEFAULT_LIMITS, type PdfLimits } from '../src/limits.ts'
@@ -110,6 +111,37 @@ describe('the pool, with a stand-in worker', () => {
       code: 'pdf_render_failed',
       message: 'The renderer failed (TypeError).',
     })
+  })
+
+  it('settles a failed render only after its worker has stopped', async () => {
+    const order: string[] = []
+    const terminate = Worker.prototype.terminate
+    const spy = vi.spyOn(Worker.prototype, 'terminate').mockImplementation(function (this: Worker) {
+      return terminate.call(this).then((code) => {
+        order.push('stopped')
+        return code
+      })
+    })
+    try {
+      const controller = new AbortController()
+      const work = run('HANG', { signal: controller.signal }).catch(() => order.push('settled'))
+      setTimeout(() => controller.abort(new Error('deadline')), 100)
+      await work
+      expect(order).toEqual(['stopped', 'settled'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('fails closed, without leaking a busy worker, when the tree cannot be cloned', async () => {
+    const tree: PdfNode = { type: 'OK', props: { style: { color: () => 'red' } }, children: [] }
+    await expect(
+      fake.run({ tree, limits: DEFAULT_LIMITS, fonts: [], signal: new AbortController().signal }),
+    ).rejects.toMatchObject({
+      code: 'pdf_render_failed',
+      message: 'The document could not be handed to the render worker.',
+    })
+    expect(fake.size.busy).toBe(0)
   })
 
   it('ignores replies to other jobs', async () => {

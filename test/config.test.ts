@@ -31,6 +31,14 @@ describe('resolveSettings', () => {
     }
   })
 
+  it('gives the queue job time to outlast the render', () => {
+    expect(resolveSettings({ limits: { timeoutMs: 200_000 } }).queue.timeout).toBe(230)
+    expect(resolveSettings({ limits: { timeoutMs: 600_000 } }).queue.timeout).toBe(630)
+    expect(
+      resolveSettings({ limits: { timeoutMs: 200_000 }, queue: { timeout: 201 } }).queue.timeout,
+    ).toBe(201)
+  })
+
   it('reads every setting', () => {
     const settings = resolveSettings({
       driver: 'custom',
@@ -93,6 +101,8 @@ describe('resolveSettings', () => {
     ['queue.connection', { queue: { connection: 'Bad!' } }],
     ['queue.tries', { queue: { tries: 0 } }],
     ['queue.timeout', { queue: { timeout: 3601 } }],
+    ['queue.timeout', { queue: { timeout: 30 } }],
+    ['queue.timeout', { limits: { timeoutMs: 200_000 }, queue: { timeout: 200 } }],
   ])('refuses a bad %s', (where, input) => {
     const error = refusal(() => resolveSettings(input))
     expect(error.code).toBe('pdf_invalid_config')

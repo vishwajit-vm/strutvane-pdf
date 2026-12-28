@@ -92,6 +92,9 @@ export async function readFonts(
   return Object.freeze(out)
 }
 
+/** Keys already computed, per list. */
+const keys = new WeakMap<readonly PdfFont[], string>()
+
 /** The fonts registered in this thread's react-pdf store, by content key. */
 let current: { readonly key: string; readonly families: readonly string[] } = {
   key: fontsKey([]),
@@ -105,7 +108,12 @@ let current: { readonly key: string; readonly families: readonly string[] } = {
  * fontsKey(fonts) // 'f3a1…'
  */
 export function fontsKey(fonts: readonly PdfFont[]): string {
-  return createHash('sha256').update(JSON.stringify(fonts)).digest('hex')
+  // Fonts can be megabytes of base64: hash a given list once (lists are read once at boot).
+  const known = keys.get(fonts)
+  if (known !== undefined) return known
+  const key = createHash('sha256').update(JSON.stringify(fonts)).digest('hex')
+  keys.set(fonts, key)
+  return key
 }
 
 /**

@@ -116,16 +116,14 @@ describe('PdfServiceProvider', () => {
     ])
   })
 
-  it("refuses tenants' keys outside a tenant context when config/tenancy.ts enables tenancy", async () => {
+  it("refuses tenants' keys outside a tenant context, whatever the tenancy config", async () => {
     const key = 'tenants/01937e2a-0000-7000-8000-00000000000b/x.pdf'
-    const on = await boot(undefined, {}, { tenancy: { enabled: true } })
-    await expect(
-      on.app.run(() => pdf().store(LinesPdf, { lines: ['a'] }, { key })),
-    ).rejects.toMatchObject({ code: 'pdf_invalid_target' })
-    const off = await boot(undefined, {}, { tenancy: { enabled: false } })
-    await expect(
-      off.app.run(() => pdf().store(LinesPdf, { lines: ['a'] }, { key })),
-    ).resolves.toBeDefined()
+    for (const tenancy of [undefined, { enabled: true }, { enabled: false }]) {
+      const { app } = await boot(undefined, {}, tenancy === undefined ? {} : { tenancy })
+      await expect(
+        app.run(() => pdf().store(LinesPdf, { lines: ['a'] }, { key })),
+      ).rejects.toMatchObject({ code: 'pdf_invalid_target' })
+    }
   })
 
   it('says pdf_not_installed without the provider', async () => {

@@ -100,11 +100,6 @@ export interface PdfServiceOptions {
   readonly logger: () => Logger
   /** The queue dispatcher and the render job, when the app has a queue. */
   readonly queue: () => QueueAccess | undefined
-  /**
-   * Does the app use tenancy? Then, outside a tenant context, keys under the tenants' folder
-   * are refused (so app code can't name another team's file by its full key).
-   */
-  readonly tenancy?: boolean
   /** The default driver (tests pass one with their own pool). */
   readonly driver?: PdfDriver
 }
@@ -501,11 +496,12 @@ export class PdfService {
   }
 
   /**
-   * Outside a tenant context in a tenancy app, a key under the tenants' folder names another
-   * team's file: refuse it (inside a context, `forTenant` confines every key anyway).
+   * Outside a tenant context, a key under the tenants' folder names a team's file by its full
+   * key: refuse it, in every app (the folder is the framework's, for `forTenant`; inside a
+   * context every key is confined to the current team's folder anyway).
    */
   #checkScope(key: string): void {
-    if (this.#options.tenancy === true && currentTenant() === undefined && underTenants(key))
+    if (currentTenant() === undefined && underTenants(key))
       throw new PdfError('pdf_invalid_target', {
         message: "Outside a tenant context, keys under the tenants' folder are refused.",
         hint: 'Run the work inside the tenant (runWithTenant) and use the key relative to its folder.',

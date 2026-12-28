@@ -15,7 +15,7 @@
 
 - `pdf().render(Template, props)`: a PDF's bytes and page count, from a React template made of PDF primitives (`Document`, `Page`, `View`, `Text`, `Image`, `Link`, `Svg`…).
 - `pdf().download(...)` / `pdfResponse(...)`: a download with safe headers (`Content-Disposition` with an ASCII and a UTF-8 file name, `nosniff`, `no-store`).
-- `pdf().store(...)`: a private file on a framework disk, inside the current team's folder in a tenancy app.
+- `pdf().store(...)`: a private file on a framework disk, inside the current team's folder in a tenancy app. Outside a team's context, keys under the framework's `tenants/` folder are refused (run the work inside the team instead).
 - `pdf().queue(...)`: a registered template rendered on a queue worker and stored.
 - Limits on pages, bytes, elements, text, images, time, memory and concurrent renders. Renders run in worker threads, so a slow document never blocks the app's requests, and one that passes its time or memory limit is stopped for real.
 - **Nothing is fetched or read while rendering**: images are bytes, fonts are files read once at boot.
@@ -63,7 +63,7 @@ export function InvoicePdf({ number, lines, total, logo }: InvoiceProps) {
 
 Rules, all checked before rendering (`pdf_content_refused` lists every problem at once):
 
-- **Images** are PNG or JPEG **bytes** (a `Buffer`) or `data:image/png|jpeg;base64,` URLs. URLs, file paths, `{ uri }` objects, functions and `srcSet` are refused: read images first, for example with `await pdf().image('branding/logo.png')` (a framework disk, inside the current team).
+- **Images** are PNG or JPEG **bytes** (a PNG must be well formed: one header, no animation, nothing after its end, and data that inflates to no more than its header says) (a `Buffer`) or `data:image/png|jpeg;base64,` URLs. URLs, file paths, `{ uri }` objects, functions and `srcSet` are refused: read images first, for example with `await pdf().image('branding/logo.png')` (a framework disk, inside the current team).
 - **Links** use `https`, `http`, `mailto` or `tel` (`config/pdf.ts` `links.schemes`) or point to an `#anchor`.
 - **No hooks, async, class or context components**: load the data, then render. A component that throws becomes `pdf_template_failed` (its message stays out of logs and responses; the original is the error's `cause`).
 - **Props** come from a fixed list per element (style, layout, ids, bookmarks, document metadata, SVG attributes); others get `unsupported_prop`, odd values `invalid_prop`. Page sizes are names (`A4`, `LETTER`) or 36–14,400 points per side.
@@ -110,11 +110,11 @@ Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems)
 | `limits.maxTotalImageBytes` | 20 MiB (max 500 MiB) | |
 | `limits.maxImagePixels` | 25,000,000 | width × height from the header |
 | `limits.maxTotalImagePixels` | 50,000,000 (max 2,000,000,000) | summed over every use of every image |
-| `limits.maxMemoryMb` | 512 (64–8,192) | heap of the render worker |
+| `limits.maxMemoryMb` | 512 (64–8,192) | JavaScript heap of the render worker (image buffers live outside it; the image limits bound those) |
 | `limits.timeoutMs` | 30,000 (max 600,000) | the worker is stopped at the deadline |
 | `limits.maxConcurrent` | 2 (max 64) | renders at once in this process |
 | `limits.maxQueued` | 20 (max 10,000) | renders waiting; more get `pdf_busy` |
-| `queue` | `{ connection: null, queue: null, tries: 3, timeout: 120 }` | queued renders; only `pdf_busy` and storage outages are retried |
+| `queue` | `{ connection: null, queue: null, tries: 3, timeout: 120 }` | queued renders; only `pdf_busy` and storage outages are retried. `timeout` (seconds) must outlast `limits.timeoutMs`; by default it is at least 30 s longer |
 
 Helvetica, Times and Courier need no setup.
 

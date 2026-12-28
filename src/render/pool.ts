@@ -115,24 +115,32 @@ export class RenderPool {
     slot.fontsKey = key
     return new Promise<RenderTreeResult>((resolve, reject) => {
       const { worker } = slot
-      const settle = (reuse: boolean): void => {
+      const detach = (): void => {
         worker.off('message', onMessage)
         worker.off('error', onError)
         worker.off('exit', onExit)
         job.signal.removeEventListener('abort', onAbort)
         this.#busy.delete(slot)
-        if (reuse) this.#release(slot)
-        else void worker.terminate()
+      }
+      // A failed render never reuses its worker, and settles only once the worker has really
+      // stopped: the caller frees its render slot then, so a worker still busy in native code
+      // can't run alongside the next one.
+      const fail = (error: unknown): void => {
+        detach()
+        worker.terminate().then(
+          () => reject(error),
+          () => reject(error),
+        )
       }
       const onMessage = (reply: WorkerReply): void => {
         if (reply.id !== message.id) return
-        settle(true)
+        detach()
+        this.#release(slot)
         if (reply.ok) resolve({ bytes: reply.bytes, pages: reply.pages })
         else reject(fromReply(reply.error))
       }
       const onError = (error: Error & { readonly code?: string }): void => {
-        settle(false)
-        reject(
+        fail(
           error.code === 'ERR_WORKER_OUT_OF_MEMORY'
             ? new PdfError('pdf_too_large', {
                 message: `Rendering the document needed more than ${job.limits.maxMemoryMb} MiB (limits.maxMemoryMb).`,
@@ -144,19 +152,28 @@ export class RenderPool {
         )
       }
       const onExit = (): void => {
-        settle(false)
-        reject(new PdfError('pdf_render_failed', { message: 'The render worker stopped.' }))
+        fail(new PdfError('pdf_render_failed', { message: 'The render worker stopped.' }))
       }
       const onAbort = (): void => {
-        settle(false)
-        reject(job.signal.reason)
+        fail(job.signal.reason)
       }
       worker.on('message', onMessage)
       worker.on('error', onError)
       worker.on('exit', onExit)
       job.signal.addEventListener('abort', onAbort, { once: true })
       worker.ref()
-      worker.postMessage(message)
+      try {
+        worker.postMessage(message)
+      } catch (error) {
+        // Something in the tree could not be cloned (expansion copies props as plain data, so
+        // this is a bug, not a template problem): never leave the worker busy.
+        fail(
+          new PdfError('pdf_render_failed', {
+            message: 'The document could not be handed to the render worker.',
+            cause: error,
+          }),
+        )
+      }
     })
   }
 

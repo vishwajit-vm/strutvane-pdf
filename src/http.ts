@@ -47,7 +47,8 @@ export interface PdfResponseOptions {
  * // attachment; filename="Invoice _ March.pdf"; filename*=UTF-8''Invoice%20%E2%80%94%20March.pdf
  */
 export function contentDisposition(filename: string, inline = false): string {
-  let name = sanitizeFileName(filename)
+  // toWellFormed: a lone surrogate (possible in JSON data) would make encodeURIComponent throw.
+  let name = sanitizeFileName(filename).toWellFormed()
   if (!/\.pdf$/i.test(name)) name = `${name}.pdf`
   const ascii = name.replace(/[^\x20-\x7e]|["\\%;]/g, '_')
   const encoded = encodeURIComponent(name).replace(

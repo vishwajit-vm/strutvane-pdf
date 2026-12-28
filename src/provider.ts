@@ -63,7 +63,6 @@ export class PdfServiceProvider extends ServiceProvider {
         logger ??= app.make(LoggerToken).child({ module: 'pdf' })
         return logger
       },
-      tenancy: tenancyOn(app),
       queue: () => {
         const job = this.#job
         if (job === undefined || !app.container.has(QueueManagerToken)) return undefined
@@ -91,14 +90,3 @@ export class PdfServiceProvider extends ServiceProvider {
 }
 
 export default PdfServiceProvider
-
-/** Does the app use tenancy (`config/tenancy.ts` saying `enabled: true`)? */
-function tenancyOn(app: Application): boolean {
-  const repository = app.configRepository
-  const tenancy: unknown = repository.has('tenancy') ? repository.get('tenancy') : undefined
-  return (
-    typeof tenancy === 'object' &&
-    tenancy !== null &&
-    (tenancy as { readonly enabled?: unknown }).enabled === true
-  )
-}
