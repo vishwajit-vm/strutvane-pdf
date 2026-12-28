@@ -15,8 +15,12 @@ import { createElement as h, type ReactNode } from 'react'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PdfError } from '../src/errors.ts'
 import { assertNoFetchingFonts } from '../src/fonts.ts'
-import { Image, ImageBackground, Link, Svg, Text, View } from '../src/primitives.ts'
-import { makeService, onePage, pdfText, png, tempDir } from './helpers/fixtures.ts'
+import { DEFAULT_LIMITS } from '../src/limits.ts'
+import { PageNumber } from '../src/page-number.ts'
+import { Document, Image, ImageBackground, Link, Page, Svg, Text, View } from '../src/primitives.ts'
+import { renderTree } from '../src/render/tree.ts'
+import { expandDocument } from '../src/template/expand.ts'
+import { makeService, onePage, pdfSyntax, pdfText, png, tempDir } from './helpers/fixtures.ts'
 
 let server: Server
 let base = ''
@@ -91,7 +95,7 @@ describe('no fetching, no file reads', () => {
         h(Image, { src: `file://${file}` }),
         h(Image, { src: { data: Buffer.from(png(2, 2)), format: 'png' } }),
         h(ImageBackground, { src: `${base}/f.png` }),
-        h('VIEW', { srcSet: `${base}/g.png 1x`, sizes: '10px' }),
+        h('IMAGE', { src: png(2, 2), srcSet: `${base}/g.png 1x` }),
         h(Svg, null, h(Image, { src: `${base}/h.png` })),
         h(Image, { src: `data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}` }),
       ),
@@ -108,38 +112,68 @@ describe('no fetching, no file reads', () => {
       'remote_image',
       'remote_image',
       'remote_image',
-      'remote_image',
+      'unsupported_prop',
       'remote_image',
       'image_format',
     ])
   })
 
-  it('refuses images hidden in render props, at layout time', async () => {
-    const { service } = makeService()
-    await expect(
-      service.render(
-        () => onePage(h(View, { render: () => h(Image, { src: `${base}/late.png` }) })),
-        {},
+  it('refuses SVG references that would merge a link target into an image (xlinkHref)', async () => {
+    const codes = await refusedCodes(() =>
+      onePage(
+        h(
+          Svg,
+          null,
+          h('IMAGE', { id: 'logo', src: png(2, 2) }),
+          h('RECT', { xlinkHref: '#logo', src: `${base}/latest/meta-data/` }),
+          h('USE', { href: '#logo' }),
+        ),
       ),
-    ).rejects.toMatchObject({ code: 'pdf_content_refused' })
+    ).catch((error: unknown) => {
+      // <USE> is not a react-pdf primitive at all.
+      if (error instanceof PdfError) return [error.code]
+      throw error
+    })
+    expect(codes).toEqual(['pdf_template_invalid'])
+    const refused = await refusedCodes(() =>
+      onePage(
+        h(
+          Svg,
+          null,
+          h('IMAGE', { id: 'logo', src: png(2, 2) }),
+          h('RECT', { xlinkHref: '#logo', src: `${base}/latest/meta-data/` }),
+        ),
+      ),
+    )
+    expect(refused).toEqual(['unsupported_prop', 'unsupported_prop'])
+  })
+
+  it('refuses callbacks that would run at layout time', async () => {
+    const codes = await refusedCodes(() =>
+      onePage(h('VIEW', { render: () => h(Image, { src: `${base}/late.png` }) })),
+    )
+    expect(codes).toEqual(['unsupported_prop'])
   })
 
   it('refuses a render while react-pdf could fetch a font or an emoji', async () => {
-    const { service } = makeService()
+    const { tree } = expandDocument(
+      h(() => onePage(h(Text, null, 'x 😀'))),
+      {
+        limits: DEFAULT_LIMITS,
+        schemes: [],
+      },
+    )
+    const run = () => renderTree(tree, { limits: DEFAULT_LIMITS, fonts: [] })
     Font.register({ family: 'Remote', src: `${base}/font.ttf` })
     try {
       expect(() => assertNoFetchingFonts()).toThrow(PdfError)
-      await expect(service.render(() => onePage(h(Text, null, 'x')), {})).rejects.toMatchObject({
-        code: 'pdf_render_failed',
-      })
+      await expect(run()).rejects.toMatchObject({ code: 'pdf_render_failed' })
     } finally {
       delete (Font.getRegisteredFonts() as Record<string, unknown>)['Remote']
     }
     Font.registerEmojiSource({ url: `${base}/emoji/`, format: 'png' })
     try {
-      await expect(service.render(() => onePage(h(Text, null, 'x 😀')), {})).rejects.toMatchObject({
-        code: 'pdf_render_failed',
-      })
+      await expect(run()).rejects.toMatchObject({ code: 'pdf_render_failed' })
     } finally {
       Font.registerEmojiSource(null as unknown as Parameters<typeof Font.registerEmojiSource>[0])
     }
@@ -165,7 +199,8 @@ describe('links and text', () => {
         h('IMAGE', { src: png(2, 2), href: target }),
       ),
     )
-    expect(codes).toEqual(['unsafe_link', 'unsafe_link', 'unsafe_link', 'unsafe_link'])
+    // Only Link and Text carry links; anywhere else src/href are not props at all.
+    expect(codes).toEqual(['unsafe_link', 'unsafe_link', 'unsupported_prop', 'unsupported_prop'])
   })
 
   it('renders hostile text as text: no script, no actions, no extra objects', async () => {
@@ -189,6 +224,63 @@ describe('links and text', () => {
     expect(text).not.toContain('/OpenAction')
     expect(text).not.toContain('/AA')
     expect(text).not.toContain('/Subtype /Image')
+  })
+
+  it('writes hostile metadata and page-number text as strings, never as PDF objects', async () => {
+    const { service } = makeService()
+    const hostile = ') /OpenAction << /S /JavaScript /JS (app.alert(1)) >> /AA << >> ('
+    const document = await service.render(
+      () =>
+        h(
+          Document,
+          {
+            title: hostile,
+            author: hostile,
+            subject: hostile,
+            keywords: hostile,
+            creator: hostile,
+          },
+          h(
+            Page,
+            null,
+            h(Text, null, hostile),
+            h(PageNumber, { format: `{pageNumber} ${'/'}Launch` }),
+          ),
+        ),
+      {},
+    )
+    // The strings are in the file, escaped...
+    expect(pdfText(document.bytes)).toContain('\\) /OpenAction')
+    // ...and nothing outside a string acts.
+    const syntax = pdfSyntax(document.bytes)
+    for (const token of ['/OpenAction', '/JavaScript', '/JS', '/AA', '/Launch', '/AcroForm'])
+      expect(syntax).not.toContain(token)
+  })
+
+  it('refuses form fields and document modes that would write actions into the file', async () => {
+    const codes = await refusedCodes(() =>
+      h(
+        'DOCUMENT',
+        { pageMode: 'useNone /OpenAction 1 0 R' },
+        h(
+          'PAGE',
+          null,
+          h(
+            'FIELD_SET',
+            { name: 'f' },
+            h('TEXT_INPUT', { name: 'x', format: { type: 'date', param: '"); app.launchURL("x' } }),
+          ),
+          h('CHECKBOX', { name: 'c', onState: 'On /AA << /U 1 0 R >>' }),
+          h('SELECT', { name: 's', select: ['a'] }),
+        ),
+      ),
+    )
+    expect(codes).toEqual([
+      'invalid_prop',
+      'unsupported_element',
+      'unsupported_element',
+      'unsupported_element',
+    ])
   })
 
   it('a hostile component cannot print its data', async () => {

@@ -9,7 +9,12 @@
  *
  * @module
  */
-import { assertSafeKey, FileNotFoundError, type StorageManager } from '@strutvane/framework'
+import {
+  assertSafeKey,
+  FileNotFoundError,
+  type StorageManager,
+  tenantPrefix,
+} from '@strutvane/framework'
 import type { Logger, StorageDisk, StoredFile } from '@strutvane/framework/contracts'
 import { currentTenant } from '@strutvane/framework/database'
 import {
@@ -20,10 +25,12 @@ import {
 } from '@strutvane/framework/queue'
 import { createElement, type FunctionComponent, type ReactNode } from 'react'
 import { PdfDocument } from './document.ts'
-import { bytesError, type PdfDriver, pagesError, reactPdfDriver } from './driver.ts'
+import { type PdfDriver, reactPdfDriver } from './driver.ts'
 import { issue, PdfError, refused } from './errors.ts'
+import type { PdfFont } from './fonts.ts'
 import { type PdfResponseOptions, pdfResponse } from './http.ts'
 import { narrowLimits, type PdfLimits } from './limits.ts'
+import { bytesError, pagesError } from './render/tree.ts'
 import { NAME_PATTERN, type PdfSettings } from './settings.ts'
 import { RenderSlots } from './slots.ts'
 import { componentName, expandDocument } from './template/expand.ts'
@@ -93,6 +100,13 @@ export interface PdfServiceOptions {
   readonly logger: () => Logger
   /** The queue dispatcher and the render job, when the app has a queue. */
   readonly queue: () => QueueAccess | undefined
+  /**
+   * Does the app use tenancy? Then, outside a tenant context, keys under the tenants' folder
+   * are refused (so app code can't name another team's file by its full key).
+   */
+  readonly tenancy?: boolean
+  /** The default driver (tests pass one with their own pool). */
+  readonly driver?: PdfDriver
 }
 
 /**
@@ -138,10 +152,11 @@ export class PdfService {
   readonly #drivers = new Map<string, PdfDriver>()
   readonly #templates = new Map<string, PdfTemplate<never>>()
   readonly #slots: RenderSlots
+  #fonts: readonly PdfFont[] = []
 
   constructor(options: PdfServiceOptions) {
     this.#options = options
-    this.#drivers.set('react-pdf', reactPdfDriver())
+    this.#drivers.set('react-pdf', options.driver ?? reactPdfDriver())
     this.#slots = new RenderSlots(options.settings.limits)
   }
 
@@ -170,6 +185,21 @@ export class PdfService {
       })
     this.#drivers.set(driver.name, driver)
     return this
+  }
+
+  /**
+   * The app's fonts (the provider reads `config/pdf.ts` `fonts` at boot), passed to every render.
+   *
+   * @example
+   * service.setFonts(await readFonts(app.basePath, settings.fonts))
+   */
+  setFonts(fonts: readonly PdfFont[]): void {
+    this.#fonts = fonts
+  }
+
+  /** The fonts passed to every render (see {@link setFonts}). */
+  get fonts(): readonly PdfFont[] {
+    return this.#fonts
   }
 
   /** Registered driver names. */
@@ -268,12 +298,12 @@ export class PdfService {
           ? deadline.signal
           : AbortSignal.any([deadline.signal, options.signal])
       try {
-        const { element } = expandDocument(createElement(template as FunctionComponent<P>, props), {
+        const { tree } = expandDocument(createElement(template as FunctionComponent<P>, props), {
           limits,
           schemes: settings.links.schemes,
         })
         signal.throwIfAborted()
-        const work = driver.render(element, { limits, signal })
+        const work = driver.render(tree, { limits, fonts: this.#fonts, signal })
         rendering = work
         const result = await untilAborted(work, signal)
         if (result.pages < 1 || !startsWithPdf(result.bytes))
@@ -287,8 +317,8 @@ export class PdfService {
         clearTimeout(timer)
       }
     } finally {
-      // Layout can't be interrupted: after a timeout the slot stays taken until the driver really
-      // finishes, so a burst of timed-out renders can't run more than maxConcurrent at once.
+      // The slot is freed when the driver really settles (the default one terminates its worker
+      // on abort), so a burst of timed-out renders can't run more than maxConcurrent at once.
       if (rendering === undefined) release()
       else rendering.then(release, release)
     }
@@ -335,6 +365,7 @@ export class PdfService {
   ): Promise<StoredFile> {
     const disk = this.#disk(target.disk)
     checkKey(target.key)
+    this.#checkScope(target.key)
     const visibility = checkVisibility(target.visibility)
     const document = await this.render(template, props, target)
     return disk.put(target.key, document.bytes, { contentType: 'application/pdf', visibility })
@@ -352,6 +383,7 @@ export class PdfService {
   async image(key: string, options: { readonly disk?: string } = {}): Promise<Buffer> {
     const disk = this.#disk(options.disk)
     checkKey(key)
+    this.#checkScope(key)
     const { limits } = this.#options.settings
     let stream: ReadableStream<Uint8Array>
     try {
@@ -468,6 +500,18 @@ export class PdfService {
     })
   }
 
+  /**
+   * Outside a tenant context in a tenancy app, a key under the tenants' folder names another
+   * team's file: refuse it (inside a context, `forTenant` confines every key anyway).
+   */
+  #checkScope(key: string): void {
+    if (this.#options.tenancy === true && currentTenant() === undefined && underTenants(key))
+      throw new PdfError('pdf_invalid_target', {
+        message: "Outside a tenant context, keys under the tenants' folder are refused.",
+        hint: 'Run the work inside the tenant (runWithTenant) and use the key relative to its folder.',
+      })
+  }
+
   /** The disk for `store`/`image`, confined to the current tenant inside one. */
   #disk(name: string | undefined): StorageDisk {
     const diskName = name ?? this.#options.settings.disk ?? undefined
@@ -482,6 +526,17 @@ export class PdfService {
       })
     }
   }
+}
+
+/** The folder `StorageManager.forTenant` puts tenants' files in (`tenants/`). */
+const TENANTS_ROOT: string = (() => {
+  const sample = '00000000-0000-7000-8000-000000000000'
+  const prefix = tenantPrefix(sample)
+  return prefix.slice(0, prefix.indexOf(sample))
+})()
+
+function underTenants(key: string): boolean {
+  return TENANTS_ROOT !== '' && key.toLowerCase().startsWith(TENANTS_ROOT.toLowerCase())
 }
 
 function checkKey(key: unknown): void {

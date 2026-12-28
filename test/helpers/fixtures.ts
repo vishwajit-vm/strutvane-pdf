@@ -59,7 +59,11 @@ export interface Harness {
  * @example
  * const { service } = makeService({ limits: { maxPages: 2 } })
  */
-export function makeService(config: unknown = {}, queue?: () => QueueAccess | undefined): Harness {
+export function makeService(
+  config: unknown = {},
+  queue?: () => QueueAccess | undefined,
+  extra: Partial<Pick<PdfServiceOptions, 'tenancy' | 'driver'>> = {},
+): Harness {
   const storage = createStorageManager({
     default: 'local',
     disks: [createMemoryDisk({ name: 'local' }), createMemoryDisk({ name: 'other' })],
@@ -70,6 +74,7 @@ export function makeService(config: unknown = {}, queue?: () => QueueAccess | un
     storage: () => storage,
     logger: () => logger,
     queue: queue ?? (() => undefined),
+    ...extra,
   }
   return { service: new PdfService(options), storage, logger }
 }
@@ -178,4 +183,28 @@ export function LinesPdf({ lines }: { readonly lines: readonly string[] }): Reac
 /** The text of a PDF's bytes, for checks on what it contains. */
 export function pdfText(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('latin1')
+}
+
+/**
+ * The file's object syntax only: stream bodies and literal strings removed (honouring `\\`
+ * escapes and nested parentheses), so what remains is what a viewer acts on. A hostile string
+ * that was written safely disappears; one that broke out of its string stays visible.
+ */
+export function pdfSyntax(bytes: Uint8Array): string {
+  const text = pdfText(bytes).replace(/stream\r?\n[\s\S]*?endstream/g, 'stream endstream')
+  let out = ''
+  let depth = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]
+    if (depth === 0) {
+      if (char === '(') depth = 1
+      else out += char
+    } else if (char === '\\') i += 1
+    else if (char === '(') depth += 1
+    else if (char === ')') {
+      depth -= 1
+      if (depth === 0) out += '()'
+    }
+  }
+  return out
 }

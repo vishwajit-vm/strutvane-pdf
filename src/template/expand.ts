@@ -3,15 +3,19 @@
  *
  * `render()` never hands the app's React element to react-pdf. This module first **expands** it:
  * every function component is called with its props, `memo` and `forwardRef` are unwrapped,
- * fragments and arrays are flattened, so the result is a tree of react-pdf primitives only. While
- * it walks, it **checks** every primitive: images must be PNG/JPEG bytes (never a URL, a path or
- * a function), links must use an allowed scheme, `Canvas` and `layout` callbacks are refused, and
- * the element, text, depth and image budgets are enforced.
+ * fragments and arrays are flattened. The result is a {@link PdfNode} tree of react-pdf
+ * primitives with plain-data props, which the render worker turns back into elements. While it
+ * walks, it **checks** every primitive: images must be PNG/JPEG bytes (never a URL, a path or a
+ * function), every prop must be on the primitive's allow-list with a value of the right type
+ * (`props.ts`), links must use an allowed scheme, and the element, text, depth and image budgets
+ * are enforced.
  *
  * Why expand instead of letting react-pdf render components:
- * - react-pdf's reconciler prints a throwing component with `console.error` (captured when it
- *   loads), which would put the template's data in stderr, outside the framework's redacting
- *   logger. Here a throw is caught and becomes `pdf_template_failed`, with the error as `cause`.
+ * - react-pdf's reconciler prints a throwing component with `console.error`, which would put the
+ *   template's data in stderr, outside the framework's redacting logger. Here a throw is caught
+ *   and becomes `pdf_template_failed`, with the error as `cause`.
+ * - Layout runs in a worker thread (so it can be stopped at the deadline); app components are
+ *   closures over app state and can't cross a thread, plain data can.
  * - react-pdf's own node tree is internal and can change in any release; the React element tree
  *   and the primitive names are its public API, so the checks rest on those.
  *
@@ -21,21 +25,28 @@
  * @module
  */
 import type { ValidationIssue } from '@strutvane/framework/contracts'
-import { createElement, type ReactElement, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { issue, PdfError, refused } from '../errors.ts'
 import type { PdfLimits } from '../limits.ts'
 import { IMAGE_PRIMITIVES, PRIMITIVES, TEXT_PARENTS } from '../primitives.ts'
 import { decodeDataImage, sniffImage } from './images.ts'
-import { isSafeLink } from './links.ts'
+import { checkProps, UNSUPPORTED } from './props.ts'
 
 /** How deep elements may nest (components included) before the template counts as too large. */
 export const MAX_DEPTH = 256
 
-/** The PDF limit on a page side, in points (200 inches). */
-export const MAX_PAGE_SIDE = 14_400
-
-/** The element budget of one `render` prop call (page numbers, running headers). */
-export const MAX_DYNAMIC_NODES = 2_000
+/**
+ * One primitive of an expanded template: its react-pdf type, checked plain-data props (images
+ * as bytes) and children. Structured-cloneable, so it crosses to the render worker.
+ *
+ * @example
+ * const node: PdfNode = { type: 'TEXT', props: {}, children: ['Total'] }
+ */
+export interface PdfNode {
+  readonly type: string
+  readonly props: Readonly<Record<string, unknown>>
+  readonly children: readonly (PdfNode | string)[]
+}
 
 /**
  * What expansion needs.
@@ -59,17 +70,18 @@ export interface ExpandStats {
   readonly nodes: number
   readonly textLength: number
   readonly imageBytes: number
+  readonly imagePixels: number
 }
 
 /**
  * An expanded, checked document.
  *
  * @example
- * const { element, stats } = expandDocument(createElement(InvoicePdf, props), options)
+ * const { tree, stats } = expandDocument(createElement(InvoicePdf, props), options)
  */
 export interface ExpandedDocument {
-  /** A `Document` element whose tree holds react-pdf primitives only. */
-  readonly element: ReactElement
+  /** The `DOCUMENT` node, whose children are `PAGE` nodes. */
+  readonly tree: PdfNode
   readonly stats: ExpandStats
 }
 
@@ -87,14 +99,23 @@ interface ElementLike {
   readonly props: Readonly<Record<string, unknown>>
 }
 
-/** Mutable counters of one expansion (or one `render` prop call). */
+/** Mutable counters of one expansion. */
 interface State {
   readonly options: ExpandOptions
-  readonly maxNodes: number
   nodes: number
   textLength: number
   imageBytes: number
+  imagePixels: number
+  /** One copy per image the app passed, so a logo used on every page crosses once. */
+  readonly copies: Map<Uint8Array | string, Uint8Array>
   readonly issues: ValidationIssue[]
+}
+
+/** Where a node sits: the element path for issues, its parent's type, and whether inside an Svg. */
+interface Place {
+  readonly path: readonly string[]
+  readonly parent: string | undefined
+  readonly inSvg: boolean
 }
 
 /**
@@ -102,45 +123,50 @@ interface State {
  *
  * @throws PdfError `pdf_template_invalid` (not a `Document` of `Page`s, an HTML tag, a hook, an
  * async or class component), `pdf_template_failed` (a component threw), `pdf_content_refused`
- * (images, links, unsupported elements: every issue at once), `pdf_too_large` (a budget)
+ * (images, props, links, unsupported elements: every issue at once), `pdf_too_large` (a budget)
  * @example
- * const { element } = expandDocument(createElement(InvoicePdf, { number: 'INV-1' }), { limits, schemes })
+ * const { tree } = expandDocument(createElement(InvoicePdf, { number: 'INV-1' }), { limits, schemes })
  */
 export function expandDocument(root: ReactNode, options: ExpandOptions): ExpandedDocument {
-  const state = newState(options, options.limits.maxNodes)
-  const out = resolve(root, [], 0, state, undefined)
-  const roots = out.filter((node): node is ReactElement => typeof node !== 'string')
-  const documentElement = roots[0]
-  if (roots.length !== 1 || documentElement === undefined || documentElement.type !== 'DOCUMENT')
+  const state: State = {
+    options,
+    nodes: 0,
+    textLength: 0,
+    imageBytes: 0,
+    imagePixels: 0,
+    copies: new Map(),
+    issues: [],
+  }
+  const out = resolve(root, { path: [], parent: undefined, inSvg: false }, 0, state)
+  const roots = out.filter((node): node is PdfNode => typeof node !== 'string')
+  const tree = roots[0]
+  if (roots.length !== 1 || tree === undefined || tree.type !== 'DOCUMENT')
     throw invalidTemplate('The template must return exactly one <Document> element.')
-  const pages = childrenOf(documentElement)
-  if (pages.length === 0 || pages.some((page) => typeof page === 'string' || page.type !== 'PAGE'))
+  if (
+    tree.children.length === 0 ||
+    tree.children.some((page) => typeof page === 'string' || page.type !== 'PAGE')
+  )
     throw invalidTemplate('A <Document> must contain one or more <Page> elements and nothing else.')
   if (state.issues.length > 0) throw refused(state.issues)
   return {
-    element: documentElement,
-    stats: { nodes: state.nodes, textLength: state.textLength, imageBytes: state.imageBytes },
+    tree,
+    stats: {
+      nodes: state.nodes,
+      textLength: state.textLength,
+      imageBytes: state.imageBytes,
+      imagePixels: state.imagePixels,
+    },
   }
 }
 
-function newState(options: ExpandOptions, maxNodes: number): State {
-  return { options, maxNodes, nodes: 0, textLength: 0, imageBytes: 0, issues: [] }
-}
-
-/** Resolve any node to primitive elements and strings. */
-function resolve(
-  node: unknown,
-  path: readonly string[],
-  depth: number,
-  state: State,
-  parentType: string | undefined,
-): (ReactElement | string)[] {
+/** Resolve any node to primitive nodes and strings. */
+function resolve(node: unknown, place: Place, depth: number, state: State): (PdfNode | string)[] {
   if (depth > MAX_DEPTH) throw tooLarge(`The template nests deeper than ${MAX_DEPTH} elements.`)
   if (node === null || node === undefined || typeof node === 'boolean') return []
   if (typeof node === 'string' || typeof node === 'number' || typeof node === 'bigint') {
     const text = String(node)
     // react-pdf drops text outside Text/Link/Note/Tspan with a console warning; drop it first.
-    if (parentType === undefined || !TEXT_PARENTS.has(parentType)) return []
+    if (place.parent === undefined || !TEXT_PARENTS.has(place.parent)) return []
     state.textLength += text.length
     if (state.textLength > state.options.limits.maxTextLength)
       throw tooLarge(
@@ -149,38 +175,33 @@ function resolve(
     return [text]
   }
   if (Array.isArray(node)) {
-    const out: (ReactElement | string)[] = []
-    for (const child of node) out.push(...resolve(child, path, depth + 1, state, parentType))
+    const out: (PdfNode | string)[] = []
+    for (const child of node) out.push(...resolve(child, place, depth + 1, state))
     return out
   }
   if (!isElement(node))
     throw invalidTemplate(
-      `${where(path)}: only elements, strings, numbers, arrays, null and booleans can be children (got ${kindOf(node)}).`,
+      `${where(place.path)}: only elements, strings, numbers, arrays, null and booleans can be children (got ${kindOf(node)}).`,
     )
   const { type, props } = node
-  if (typeof type === 'string') return [primitive(type, props, path, depth, state)]
-  if (type === FRAGMENT) return resolve(props['children'], path, depth + 1, state, parentType)
+  if (typeof type === 'string') return [primitive(type, props, place, depth, state)]
+  if (type === FRAGMENT) return resolve(props['children'], place, depth + 1, state)
   if (typeof type === 'function') {
     const name = componentName(type)
     const call = type as (props: never) => unknown
-    return resolve(
-      callComponent(call, props, name, path),
-      [...path, name],
-      depth + 1,
-      state,
-      parentType,
-    )
+    const result = callComponent(call, props, name, place.path)
+    return resolve(result, { ...place, path: [...place.path, name] }, depth + 1, state)
   }
   if (isObject(type) && type['$$typeof'] === MEMO)
-    return resolve({ ...node, type: type['type'] }, path, depth + 1, state, parentType)
+    return resolve({ ...node, type: type['type'] }, place, depth + 1, state)
   if (isObject(type) && type['$$typeof'] === FORWARD_REF && typeof type['render'] === 'function') {
     const render = type['render'] as (props: unknown, ref: null) => unknown
     const name = componentName(render)
-    const result = callComponent((p: unknown) => render(p, null), props, name, path)
-    return resolve(result, [...path, name], depth + 1, state, parentType)
+    const result = callComponent((p: unknown) => render(p, null), props, name, place.path)
+    return resolve(result, { ...place, path: [...place.path, name] }, depth + 1, state)
   }
   throw invalidTemplate(
-    `${where(path)}: context providers, lazy components, portals and other special React elements are not supported in PDF templates.`,
+    `${where(place.path)}: context providers, lazy components, portals and other special React elements are not supported in PDF templates.`,
   )
 }
 
@@ -222,70 +243,60 @@ function callComponent(
 function primitive(
   type: string,
   props: Readonly<Record<string, unknown>>,
-  parentPath: readonly string[],
+  place: Place,
   depth: number,
   state: State,
-): ReactElement {
-  const path = [...parentPath, type]
-  if (!PRIMITIVES.has(type)) {
-    if (type === 'CANVAS')
-      state.issues.push(issue(trim(path), 'unsupported_element', { name: 'Canvas' }))
-    else
-      throw invalidTemplate(
-        `${where(parentPath)}: <${type.slice(0, 32)}> is not a PDF element; use the primitives exported by @strutvane/pdf (Document, Page, View, Text, Image, Link, Svg…).`,
-      )
+): PdfNode {
+  const path = trim([...place.path, type])
+  const unsupported = UNSUPPORTED.get(type)
+  if (unsupported !== undefined) {
+    state.issues.push(issue(path, 'unsupported_element', { name: unsupported }))
+    return { type: 'VIEW', props: {}, children: [] }
   }
+  if (!PRIMITIVES.has(type))
+    throw invalidTemplate(
+      `${where(place.path)}: <${type.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, '')}> is not a PDF element; use the primitives exported by @strutvane/pdf (Document, Page, View, Text, Image, Link, Svg…).`,
+    )
   state.nodes += 1
-  if (state.nodes > state.maxNodes)
-    throw tooLarge(`The document has more than ${state.maxNodes} elements (limits.maxNodes).`)
+  if (state.nodes > state.options.limits.maxNodes)
+    throw tooLarge(
+      `The document has more than ${state.options.limits.maxNodes} elements (limits.maxNodes).`,
+    )
   const next: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(props)) {
     if (key === 'children' || key === 'key' || key === 'ref') continue
     next[key] = value
   }
-  // On an image, src/source is the picture; anywhere else react-pdf reads src (and href on any
-  // element) as a link target.
-  const image = IMAGE_PRIMITIVES.has(type)
-  if (image) checkImage(next, path, state)
-  for (const key of image ? (['href'] as const) : (['src', 'href'] as const))
-    if (key in next && !isSafeLink(next[key], state.options.schemes)) {
-      state.issues.push(issue(trim(path), 'unsafe_link', { schemes: schemesText(state) }))
-      delete next[key]
-    }
-  if ('srcSet' in next || 'sizes' in next) {
-    state.issues.push(issue(trim(path), 'remote_image'))
-    delete next['srcSet']
-    delete next['sizes']
-  }
-  if (typeof next['layout'] === 'function') {
-    state.issues.push(issue(trim(path), 'unsupported_element', { name: 'layout' }))
-    delete next['layout']
-  }
-  if (typeof next['render'] === 'function')
-    next['render'] = dynamic(next['render'] as (args: unknown) => unknown, path, state.options)
-  if (type === 'PAGE') checkPageSize(next['size'], path, state)
-  const children = resolve(props['children'], path, depth + 1, state, type)
-  return createElement(type, next, ...children)
+  if (IMAGE_PRIMITIVES.has(type)) checkImage(next, path, state)
+  state.issues.push(
+    ...checkProps(type, next, path, { inSvg: place.inSvg, schemes: state.options.schemes }),
+  )
+  const children = resolve(
+    props['children'],
+    { path: [...place.path, type], parent: type, inSvg: place.inSvg || type === 'SVG' },
+    depth + 1,
+    state,
+  )
+  return { type, props: next, children }
 }
 
 /**
- * Replace an image's `src`/`source` with checked bytes (a `Buffer`, which react-pdf embeds
- * without caching or fetching), or record why it was refused.
+ * Replace an image's `src`/`source` with checked bytes (one copy per image the app passed), or
+ * record why it was refused.
  */
 function checkImage(next: Record<string, unknown>, path: readonly string[], state: State): void {
   const raw = next['src'] ?? next['source']
   delete next['source']
   delete next['src']
   const { limits } = state.options
-  const at = trim(path)
   let bytes: Uint8Array | undefined
   if (raw === undefined || raw === null) {
-    state.issues.push(issue(at, 'image_missing'))
+    state.issues.push(issue(path, 'image_missing'))
     return
   }
   if (raw instanceof Uint8Array) {
     if (raw.byteLength > limits.maxImageBytes) {
-      state.issues.push(issue(at, 'image_too_large', { max: limits.maxImageBytes }))
+      state.issues.push(issue(path, 'image_too_large', { max: limits.maxImageBytes }))
       return
     }
     bytes = raw
@@ -294,8 +305,8 @@ function checkImage(next: Record<string, unknown>, path: readonly string[], stat
     if (!decoded.ok) {
       state.issues.push(
         decoded.reason === 'too_large'
-          ? issue(at, 'image_too_large', { max: limits.maxImageBytes })
-          : issue(at, 'image_format'),
+          ? issue(path, 'image_too_large', { max: limits.maxImageBytes })
+          : issue(path, 'image_format'),
       )
       return
     }
@@ -303,74 +314,37 @@ function checkImage(next: Record<string, unknown>, path: readonly string[], stat
   } else {
     // URLs, paths, file: URLs, { uri } objects, functions, promises: anything react-pdf would
     // fetch, read or call.
-    state.issues.push(issue(at, 'remote_image'))
+    state.issues.push(issue(path, 'remote_image'))
     return
   }
   const info = sniffImage(bytes)
   if (info === undefined) {
-    state.issues.push(issue(at, 'image_format'))
+    state.issues.push(issue(path, 'image_format'))
     return
   }
-  if (info.width * info.height > limits.maxImagePixels) {
-    state.issues.push(issue(at, 'image_too_many_pixels', { max: limits.maxImagePixels }))
+  const pixels = info.width * info.height
+  if (pixels > limits.maxImagePixels) {
+    state.issues.push(issue(path, 'image_too_many_pixels', { max: limits.maxImagePixels }))
     return
   }
-  state.imageBytes += bytes.byteLength
-  if (state.imageBytes > limits.maxTotalImageBytes) {
-    state.issues.push(issue(at, 'images_too_large', { max: limits.maxTotalImageBytes }))
+  // The renderer decodes every use of an image separately, so every use counts.
+  state.imagePixels += pixels
+  if (state.imagePixels > limits.maxTotalImagePixels) {
+    state.issues.push(issue(path, 'images_too_many_pixels', { max: limits.maxTotalImagePixels }))
     return
   }
-  // A copy: the app may reuse or change its buffer while the render runs.
-  next['src'] = Buffer.from(bytes)
-}
-
-function checkPageSize(size: unknown, path: readonly string[], state: State): void {
-  const sides: unknown[] = Array.isArray(size)
-    ? size
-    : isObject(size)
-      ? [size['width'], size['height']]
-      : []
-  if (
-    sides.some(
-      (side) => typeof side === 'number' && (!Number.isFinite(side) || side > MAX_PAGE_SIDE),
-    )
-  )
-    state.issues.push(issue(trim(path), 'page_too_large', { max: MAX_PAGE_SIDE }))
-}
-
-/**
- * Wrap a `render` prop (page numbers, running headers): what it returns at layout time is
- * expanded and checked like the rest, with its own element budget. A throw becomes
- * `pdf_template_failed`; refused content is `pdf_content_refused`.
- */
-function dynamic(
-  render: (args: unknown) => unknown,
-  path: readonly string[],
-  options: ExpandOptions,
-): (args: unknown) => (ReactElement | string)[] {
-  return (args) => {
-    let result: unknown
-    try {
-      result = render(args)
-    } catch (error) {
-      if (error instanceof PdfError) throw error
-      throw new PdfError('pdf_template_failed', {
-        message: `A render prop of ${path.at(-1) ?? 'an element'} threw while rendering.`,
-        cause: error,
-      })
+  let copy = state.copies.get(raw)
+  if (copy === undefined) {
+    state.imageBytes += bytes.byteLength
+    if (state.imageBytes > limits.maxTotalImageBytes) {
+      state.issues.push(issue(path, 'images_too_large', { max: limits.maxTotalImageBytes }))
+      return
     }
-    const state = newState(options, Math.min(MAX_DYNAMIC_NODES, options.limits.maxNodes))
-    const parent = path.at(-1)
-    const out = resolve(result, path, path.length, state, parent)
-    if (state.issues.length > 0) throw refused(state.issues)
-    return out
+    // A copy: the app may reuse or change its buffer while the render runs.
+    copy = new Uint8Array(bytes)
+    state.copies.set(raw, copy)
   }
-}
-
-function childrenOf(element: ReactElement): (ReactElement | string)[] {
-  const children = (element.props as { readonly children?: unknown }).children
-  const list = Array.isArray(children) ? children : children === undefined ? [] : [children]
-  return list as (ReactElement | string)[]
+  next['src'] = copy
 }
 
 function isElement(value: unknown): value is ElementLike {
@@ -390,7 +364,12 @@ function isHookError(error: unknown): boolean {
   )
 }
 
-/** A component's name for messages and paths: from its code, never from props. */
+/**
+ * A component's name for messages, paths and logs: from its code, never from props.
+ *
+ * @example
+ * componentName(InvoicePdf) // 'InvoicePdf'
+ */
 export function componentName(type: unknown): string {
   const named = type as { readonly displayName?: unknown; readonly name?: unknown }
   const raw = typeof named.displayName === 'string' ? named.displayName : named.name
@@ -412,10 +391,6 @@ function trim(path: readonly string[]): string[] {
 
 function where(path: readonly string[]): string {
   return path.length === 0 ? 'The template' : trim(path).join(' > ')
-}
-
-function schemesText(state: State): string {
-  return state.options.schemes.length === 0 ? '(none)' : state.options.schemes.join(', ')
 }
 
 function invalidTemplate(message: string): PdfError {

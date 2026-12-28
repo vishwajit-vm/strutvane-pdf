@@ -1,10 +1,10 @@
 /**
- * The react-pdf driver's failure paths, with react-pdf replaced by a stand-in: no page count
+ * The in-thread renderer's failure paths, with react-pdf replaced by a stand-in: no page count
  * (fail closed), pages and bytes over the limits while streaming, a failing layout, a failing
- * stream, an abort while streaming.
+ * stream, an abort while streaming; and the renderer version check.
  */
 import { Readable } from 'node:stream'
-import { createElement as h, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_LIMITS } from '../src/limits.ts'
 
@@ -13,6 +13,7 @@ interface Behaviour {
   chunks: (string | Uint8Array)[]
   layoutError?: Error
   streamError?: Error
+  element?: ReactElement
 }
 
 const behaviour: Behaviour = { pages: 1, chunks: [] }
@@ -24,6 +25,7 @@ vi.mock('@react-pdf/renderer', async (original) => {
     ...actual,
     pdf: (element: ReactElement<{ onRender?: (report: unknown) => void }>) => ({
       async toBuffer() {
+        behaviour.element = element
         if (behaviour.layoutError !== undefined) throw behaviour.layoutError
         if (behaviour.pages !== undefined)
           element.props.onRender?.({
@@ -47,11 +49,18 @@ vi.mock('@react-pdf/renderer', async (original) => {
   }
 })
 
-const { reactPdfDriver } = await import('../src/driver.ts')
-const document = h('DOCUMENT', null, h('PAGE', null))
+const { renderTree } = await import('../src/render/tree.ts')
+const { assertRendererVersions, installedVersions, RENDERER_VERSIONS } = await import(
+  '../src/render/versions.ts'
+)
+const document = {
+  type: 'DOCUMENT',
+  props: {},
+  children: [{ type: 'PAGE', props: {}, children: [] }],
+}
 
 function run(limits = DEFAULT_LIMITS, signal = new AbortController().signal) {
-  return reactPdfDriver().render(document, { limits, signal })
+  return renderTree(document, { limits, fonts: [], signal })
 }
 
 afterEach(() => {
@@ -113,5 +122,75 @@ describe('reactPdfDriver', () => {
     const work = run(DEFAULT_LIMITS, controller.signal)
     controller.abort(reason)
     await expect(work).rejects.toThrow('during')
+  })
+})
+
+describe('turning the tree back into elements', () => {
+  it('passes image bytes as Buffers, page-number formats as callbacks, and reports the layout', async () => {
+    behaviour.chunks = ['%PDF-']
+    const bytes = new Uint8Array([1, 2, 3, 4]).subarray(1, 3)
+    await renderTree(
+      {
+        type: 'DOCUMENT',
+        props: { title: 'T' },
+        children: [
+          {
+            type: 'PAGE',
+            props: {},
+            children: [
+              { type: 'IMAGE', props: { src: bytes }, children: [] },
+              {
+                type: 'TEXT',
+                props: { pageNumberFormat: '{pageNumber}/{totalPages}' },
+                children: [],
+              },
+              { type: 'TEXT', props: {}, children: ['plain'] },
+            ],
+          },
+        ],
+      },
+      { limits: DEFAULT_LIMITS, fonts: [] },
+    )
+    const root = behaviour.element as ReactElement<Record<string, unknown>>
+    expect(root.props['title']).toBe('T')
+    expect(typeof root.props['onRender']).toBe('function')
+    const page = root.props['children'] as ReactElement<{
+      children: ReactElement<Record<string, unknown>>[]
+    }>
+    const [image, number, plain] = page.props.children.map((child) => child.props)
+    expect(Buffer.isBuffer(image?.['src'])).toBe(true)
+    expect(Buffer.from(image?.['src'] as Buffer).toJSON().data).toEqual([2, 3])
+    expect(number?.['pageNumberFormat']).toBeUndefined()
+    const render = number?.['render'] as (page: object) => string
+    expect(render({ pageNumber: 1, totalPages: 2 })).toBe('1/2')
+    expect(plain?.['children']).toBe('plain')
+  })
+})
+
+describe('renderer versions', () => {
+  it('finds the installed versions as react-pdf loads them, and they are the expected ones', () => {
+    const installed = installedVersions()
+    expect(installed).toEqual(RENDERER_VERSIONS)
+    expect(() => assertRendererVersions(installed)).not.toThrow()
+  })
+
+  it('fails closed on any other version, naming the package', () => {
+    for (const name of Object.keys(RENDERER_VERSIONS)) {
+      let error: unknown
+      try {
+        assertRendererVersions({ ...RENDERER_VERSIONS, [name]: '99.0.0' })
+      } catch (caught) {
+        error = caught
+      }
+      expect(error).toMatchObject({ code: 'pdf_render_failed' })
+      expect((error as Error).message).toContain(`${name} 99.0.0`)
+    }
+    const missing: Record<string, string> = { ...RENDERER_VERSIONS }
+    delete missing['pdfkit']
+    expect(() => assertRendererVersions(missing)).toThrow('pdfkit undefined')
+  })
+
+  it('reports a missing renderer package', () => {
+    expect(() => installedVersions('file:///nowhere/at/all/x.js')).toThrow()
   })
 })

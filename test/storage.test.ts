@@ -75,6 +75,31 @@ describe('store', () => {
     expect(error.issues[0]?.code).toBe('image_not_found')
   })
 
+  it("refuses tenants' keys outside a tenant context when the app uses tenancy", async () => {
+    const { service, storage } = makeService({}, undefined, { tenancy: true })
+    const theirs = `${tenantPrefix(TENANT_B)}invoices/1.pdf`.replace('//', '/')
+    await storage.disk().put(theirs.replace(/\.pdf$/, '.png'), png(2, 2))
+    for (const key of [theirs, theirs.toUpperCase()]) {
+      const error = await failure(service.store(LinesPdf, { lines: ['a'] }, { key }))
+      expect(error.code).toBe('pdf_invalid_target')
+    }
+    const image = await failure(service.image(theirs.replace(/\.pdf$/, '.png')))
+    expect(image.code).toBe('pdf_invalid_target')
+    expect(await storage.disk().exists(theirs)).toBe(false)
+    await expect(
+      service.store(LinesPdf, { lines: ['a'] }, { key: 'reports/tenantsless.pdf' }),
+    ).resolves.toMatchObject({ key: 'reports/tenantsless.pdf' })
+    await expect(
+      runWithTenant(TENANT_A, () =>
+        service.store(LinesPdf, { lines: ['a'] }, { key: 'tenants/own-folder.pdf' }),
+      ),
+    ).resolves.toBeDefined()
+    const plain = makeService()
+    await expect(
+      plain.service.store(LinesPdf, { lines: ['a'] }, { key: theirs }),
+    ).resolves.toBeDefined()
+  })
+
   it.each(['../escape.pdf', '/abs.pdf', 'a//b.pdf', '', 'C:\\x.pdf', 'a/../../b.pdf'])(
     'refuses the key %j before rendering',
     async (key) => {

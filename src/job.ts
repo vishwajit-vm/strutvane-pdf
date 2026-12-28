@@ -2,11 +2,12 @@
  * The queue job behind `pdf().queue()` (RFC-0032 §5.4): renders a registered template on a
  * worker and stores it.
  *
- * Retries: a timeout, a busy worker or a renderer failure may pass on the next attempt, so the
- * job throws and the queue retries it (`config/pdf.ts` `queue.tries`). Errors that the same data
- * will always hit (refused content, an invalid template, an unknown template, a bad target, a
- * document over the limits) fail the job at once, without burning attempts. Storing writes the
- * same key every attempt, so a retry is idempotent.
+ * Retries: only a busy worker (`pdf_busy`) and failures outside the package (a storage outage)
+ * are retried (`config/pdf.ts` `queue.tries`). Every other package error is something the same
+ * data will hit again (refused content, a template error, a document over a limit, a timeout, a
+ * renderer failure), so the job fails at once: retrying a document that timed out would only
+ * spend the worker's time again. Storing writes the same key every attempt, so a retry is
+ * idempotent.
  *
  * @module
  */
@@ -15,16 +16,8 @@ import { PdfError, type PdfErrorCode } from './errors.ts'
 import { type PdfService, RENDER_JOB_NAME } from './service.ts'
 import type { PdfQueueSettings } from './settings.ts'
 
-/** Codes the same data will always hit: no point retrying. */
-const PERMANENT: ReadonlySet<PdfErrorCode> = new Set([
-  'pdf_content_refused',
-  'pdf_template_invalid',
-  'pdf_template_failed',
-  'pdf_unknown_template',
-  'pdf_invalid_target',
-  'pdf_too_large',
-  'pdf_invalid_config',
-])
+/** Package errors worth another attempt: only a full line of renders. */
+const RETRIED: ReadonlySet<PdfErrorCode> = new Set(['pdf_busy'])
 
 /**
  * Define the render job for a service.
@@ -42,7 +35,7 @@ export function renderJob(service: () => PdfService, settings: PdfQueueSettings)
       try {
         await service().runJob(data, ctx.signal)
       } catch (error) {
-        if (error instanceof PdfError && PERMANENT.has(error.code)) {
+        if (error instanceof PdfError && !RETRIED.has(error.code)) {
           ctx.log.warn('pdf: queued render failed for good', { code: error.code })
           ctx.fail(error.code)
           return

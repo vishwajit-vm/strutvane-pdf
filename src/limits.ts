@@ -1,10 +1,11 @@
 /**
  * Render limits (RFC-0032 §7): what bounds the work, memory and time one render may take.
  *
- * Layout is synchronous JavaScript and can't be interrupted, so the limits that matter most are
- * the ones checked *before* layout (elements, text, images): they bound how much work layout can
- * be given. Pages and bytes are checked on the result, and the output is no longer collected
- * once it passes `maxBytes`.
+ * Elements, text and images are checked *before* layout, so a template can't hand the renderer
+ * more work than they allow. Layout itself runs in a worker thread with a heap cap
+ * (`maxMemoryMb`) that is terminated at `timeoutMs`, because synchronous layout can't be
+ * interrupted any other way. Pages and bytes are checked on the result, and the output is no
+ * longer collected once it passes `maxBytes`.
  *
  * @module
  */
@@ -31,6 +32,10 @@ export interface PdfLimits {
   readonly maxTotalImageBytes: number
   /** Pixels (width × height, read from the header) of one image. */
   readonly maxImagePixels: number
+  /** Pixels of every image use together (the renderer decodes each use separately). */
+  readonly maxTotalImagePixels: number
+  /** Heap of the render worker, in MiB: past it the worker is stopped (`pdf_too_large`). */
+  readonly maxMemoryMb: number
   /** Milliseconds one render may take before the caller gets `pdf_timeout`. */
   readonly timeoutMs: number
   /** Renders running at once in this process. */
@@ -55,6 +60,8 @@ export const DEFAULT_LIMITS: PdfLimits = Object.freeze({
   maxImageBytes: 5 * MIB,
   maxTotalImageBytes: 20 * MIB,
   maxImagePixels: 25_000_000,
+  maxTotalImagePixels: 50_000_000,
+  maxMemoryMb: 512,
   timeoutMs: 30_000,
   maxConcurrent: 2,
   maxQueued: 20,
@@ -75,6 +82,8 @@ export const MAX_LIMITS: PdfLimits = Object.freeze({
   maxImageBytes: 100 * MIB,
   maxTotalImageBytes: 500 * MIB,
   maxImagePixels: 268_435_456,
+  maxTotalImagePixels: 2_000_000_000,
+  maxMemoryMb: 8192,
   timeoutMs: 600_000,
   maxConcurrent: 64,
   maxQueued: 10_000,
@@ -101,8 +110,9 @@ export function resolveLimits(raw: unknown, where = 'limits'): PdfLimits {
     if (!(LIMIT_KEYS as readonly string[]).includes(key))
       throw invalidLimit(`${where}.${key.slice(0, 64)}`, `one of ${LIMIT_KEYS.join(', ')}`)
     const max = MAX_LIMITS[key as keyof PdfLimits]
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max)
-      throw invalidLimit(`${where}.${key}`, `a whole number from 1 to ${max}`)
+    const min = minimum(key)
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
+      throw invalidLimit(`${where}.${key}`, `a whole number from ${min} to ${max}`)
     out[key] = value
   }
   return Object.freeze(out) as unknown as PdfLimits
@@ -129,14 +139,20 @@ export function narrowLimits(
     if (!(LIMIT_KEYS as readonly string[]).includes(key))
       throw invalidLimit(`limits.${key.slice(0, 64)}`, `one of ${LIMIT_KEYS.join(', ')}`)
     const ceiling = base[key as keyof PdfLimits]
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > ceiling)
+    const min = minimum(key)
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > ceiling)
       throw invalidLimit(
         `limits.${key}`,
-        `a whole number from 1 to ${ceiling} (the configured limit)`,
+        `a whole number from ${min} to ${ceiling} (the configured limit)`,
       )
     out[key] = value
   }
   return Object.freeze(out) as unknown as PdfLimits
+}
+
+/** The smallest value of a limit: a worker heap under 64 MiB can't even load the renderer. */
+function minimum(key: string): number {
+  return key === 'maxMemoryMb' ? 64 : 1
 }
 
 function invalidLimit(name: string, expected: string): PdfError {

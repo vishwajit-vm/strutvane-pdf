@@ -6,28 +6,26 @@
  * Deliberately **not** re-exported:
  * - `Font`: react-pdf's font store fetches `http(s)` sources and is global to the process; fonts
  *   come from `config/pdf.ts` only (§8);
- * - `Canvas`: its `paint` callback draws with the raw PDF writer, which the checks can't see (§4);
+ * - `Canvas`, `Checkbox`, `FieldSet`, `List`, `Select`, `TextInput`, `Marker`: callbacks that
+ *   draw with the raw PDF writer, or form fields whose props are written into the file as
+ *   actions; the checks refuse them (`template/props.ts`, §4);
  * - `pdf`, `renderToBuffer`, `renderToStream`, `renderToFile`: rendering goes through
  *   `pdf().render()`, which expands and checks the template first.
  *
  * @module
  */
 export {
-  Checkbox,
   Circle,
   ClipPath,
   Defs,
   Document,
   Ellipse,
-  FieldSet,
   G,
   Image,
   ImageBackground,
   Line,
   LinearGradient,
   Link,
-  List,
-  Marker,
   Note,
   Page,
   Path,
@@ -35,12 +33,10 @@ export {
   Polyline,
   RadialGradient,
   Rect,
-  Select,
   Stop,
   StyleSheet,
   Svg,
   Text,
-  TextInput,
   Tspan,
   View,
 } from '@react-pdf/renderer'

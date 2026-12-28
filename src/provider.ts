@@ -13,6 +13,8 @@
  * Failure scenarios:
  * - **Invalid `config/pdf.ts`:** `register()` fails naming the setting.
  * - **A font file missing, too large or outside the app:** `boot()` fails naming the font.
+ * - **A renderer package at another version than the checks were written for:** every render
+ *   fails with `pdf_render_failed` naming it (`render/versions.ts`).
  * - **No queue configured:** one debug line at boot; `pdf().queue()` answers
  *   `pdf_queue_unavailable`, everything else works.
  *
@@ -23,7 +25,7 @@ import type { Logger } from '@strutvane/framework/contracts'
 import { ErrorRegistryToken, LoggerToken } from '@strutvane/framework/core'
 import { QueueManagerToken, type RegisteredJob } from '@strutvane/framework/queue'
 import { registerPdfErrors } from './errors.ts'
-import { registerFonts } from './fonts.ts'
+import { readFonts } from './fonts.ts'
 import { renderJob } from './job.ts'
 import { PdfService } from './service.ts'
 import { CONFIG_KEY, type PdfSettings, resolveSettings } from './settings.ts'
@@ -61,6 +63,7 @@ export class PdfServiceProvider extends ServiceProvider {
         logger ??= app.make(LoggerToken).child({ module: 'pdf' })
         return logger
       },
+      tenancy: tenancyOn(app),
       queue: () => {
         const job = this.#job
         if (job === undefined || !app.container.has(QueueManagerToken)) return undefined
@@ -74,7 +77,7 @@ export class PdfServiceProvider extends ServiceProvider {
   override async boot(app: Application): Promise<void> {
     const settings = this.#settings ?? resolveSettings(undefined)
     if (app.container.has(ErrorRegistryToken)) registerPdfErrors(app.make(ErrorRegistryToken))
-    await registerFonts(app.basePath, settings.fonts)
+    app.make(PdfServiceToken).setFonts(await readFonts(app.basePath, settings.fonts))
     const logger = app.make(LoggerToken).child({ module: 'pdf' })
     if (app.container.has(QueueManagerToken)) {
       const job = renderJob(() => app.make(PdfServiceToken), settings.queue)
@@ -88,3 +91,14 @@ export class PdfServiceProvider extends ServiceProvider {
 }
 
 export default PdfServiceProvider
+
+/** Does the app use tenancy (`config/tenancy.ts` saying `enabled: true`)? */
+function tenancyOn(app: Application): boolean {
+  const repository = app.configRepository
+  const tenancy: unknown = repository.has('tenancy') ? repository.get('tenancy') : undefined
+  return (
+    typeof tenancy === 'object' &&
+    tenancy !== null &&
+    (tenancy as { readonly enabled?: unknown }).enabled === true
+  )
+}

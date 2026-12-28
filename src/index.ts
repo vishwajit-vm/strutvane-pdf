@@ -19,11 +19,9 @@
  */
 export { PdfDocument } from './document.ts'
 export {
-  bytesError,
   type PdfDriver,
   type PdfDriverContext,
   type PdfDriverResult,
-  pagesError,
   reactPdfDriver,
 } from './driver.ts'
 export {
@@ -40,7 +38,14 @@ export {
   refused,
   registerPdfErrors,
 } from './errors.ts'
-export { assertNoFetchingFonts, MAX_FONT_BYTES, registerFonts } from './fonts.ts'
+export {
+  assertNoFetchingFonts,
+  fontsKey,
+  loadFonts,
+  MAX_FONT_BYTES,
+  type PdfFont,
+  readFonts,
+} from './fonts.ts'
 export { contentDisposition, type PdfResponseOptions, pdfResponse } from './http.ts'
 export { renderJob } from './job.ts'
 export {
@@ -51,15 +56,14 @@ export {
   type PdfLimits,
   resolveLimits,
 } from './limits.ts'
+export { formatPageNumber, PageNumber, type PageNumberProps } from './page-number.ts'
 export { pdf } from './pdf.ts'
 export {
-  Checkbox,
   Circle,
   ClipPath,
   Defs,
   Document,
   Ellipse,
-  FieldSet,
   G,
   IMAGE_PRIMITIVES,
   Image,
@@ -67,8 +71,6 @@ export {
   Line,
   LinearGradient,
   Link,
-  List,
-  Marker,
   Note,
   Page,
   Path,
@@ -77,16 +79,24 @@ export {
   PRIMITIVES,
   RadialGradient,
   Rect,
-  Select,
   Stop,
   StyleSheet,
   Svg,
   TEXT_PARENTS,
   Text,
-  TextInput,
   Tspan,
   View,
 } from './primitives.ts'
+export { type PoolJob, RenderPool, type RenderPoolOptions, sharedPool } from './render/pool.ts'
+export type { WorkerJob, WorkerReply } from './render/protocol.ts'
+export {
+  bytesError,
+  pagesError,
+  type RenderTreeOptions,
+  type RenderTreeResult,
+  renderTree,
+} from './render/tree.ts'
+export { assertRendererVersions, installedVersions, RENDERER_VERSIONS } from './render/versions.ts'
 export {
   MAX_QUEUED_IMAGES,
   PdfService,
@@ -118,8 +128,7 @@ export {
   type ExpandStats,
   expandDocument,
   MAX_DEPTH,
-  MAX_DYNAMIC_NODES,
-  MAX_PAGE_SIDE,
+  type PdfNode,
 } from './template/expand.ts'
 export {
   type DataUriResult,
@@ -128,4 +137,5 @@ export {
   sniffImage,
 } from './template/images.ts'
 export { isSafeLink, MAX_LINK_LENGTH } from './template/links.ts'
+export { checkProps, isStyle, MAX_PAGE_SIDE, MIN_PAGE_SIDE, UNSUPPORTED } from './template/props.ts'
 export { PdfServiceToken } from './tokens.ts'

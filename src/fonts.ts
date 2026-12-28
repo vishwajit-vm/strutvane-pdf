@@ -3,12 +3,13 @@
  *
  * The 14 standard PDF fonts (Helvetica, Times, Courier families) need no setup. Other fonts are
  * files inside the app, listed in `config/pdf.ts`; the provider reads each one **once at boot**
- * and registers it from memory (a `data:` source), so react-pdf never reads the disk or the
- * network for a font afterwards. A missing, oversized or escaping file stops the boot.
+ * ({@link readFonts}) and the render worker registers them from memory (`data:` sources), so
+ * react-pdf never reads the disk or the network for a font. A missing, oversized or escaping file
+ * stops the boot.
  *
- * react-pdf's font store is global to the process. A template or another library could still
- * register a remote font or an emoji source (which fetches every emoji from a URL), so
- * {@link assertNoFetchingFonts} runs before every render and fails closed if one exists.
+ * react-pdf's font store is global to its thread. Nothing else runs in the render worker, but
+ * {@link assertNoFetchingFonts} still runs before every render and fails closed if a remote font
+ * or an emoji source (which fetches every emoji from a URL) is registered.
  *
  * @module
  */
@@ -47,39 +48,81 @@ const MIME: Readonly<Record<string, string>> = {
   woff2: 'font/woff2',
 }
 
-/** What this process registered already: `family/weight/style` → content hash. */
-const registered = new Map<string, string>()
+/**
+ * A font ready for the renderer: its file's bytes as a `data:` URL, so registering it never
+ * reads the disk or the network.
+ *
+ * @example
+ * const font: PdfFont = { family: 'Inter', src: 'data:font/ttf;base64,…', fontWeight: 400, fontStyle: 'normal' }
+ */
+export interface PdfFont {
+  readonly family: string
+  readonly src: string
+  readonly fontWeight: number
+  readonly fontStyle: 'normal' | 'italic' | 'oblique'
+}
 
 /**
- * Read the app's fonts and register them with react-pdf from memory. Registering the same file
- * again (a second app in one process, a test) is a no-op.
+ * Read the app's fonts (once, at boot).
  *
  * @throws PdfError `pdf_invalid_config` naming the font when a file is missing, too large, not a
  * file, or resolves (through a link) outside the app
  * @example
- * await registerFonts('/srv/shop', settings.fonts)
+ * const fonts = await readFonts('/srv/shop', settings.fonts)
  */
-export async function registerFonts(
+export async function readFonts(
   basePath: string,
   fonts: readonly FontSetting[],
-): Promise<void> {
-  if (fonts.length === 0) return
+): Promise<readonly PdfFont[]> {
+  if (fonts.length === 0) return []
   const root = await realpath(basePath)
+  const out: PdfFont[] = []
   for (const [index, font] of fonts.entries()) {
-    const where = `fonts[${index}] (${font.family})`
-    const bytes = await readFontFile(root, font.src, where)
-    const key = `${font.family}/${font.fontWeight}/${font.fontStyle}`
-    const hash = createHash('sha256').update(bytes).digest('hex')
-    if (registered.get(key) === hash) continue
-    registered.set(key, hash)
+    const bytes = await readFontFile(root, font.src, `fonts[${index}] (${font.family})`)
     const extension = font.src.slice(font.src.lastIndexOf('.') + 1).toLowerCase()
-    Font.register({
-      family: font.family,
-      src: `data:${MIME[extension] ?? 'font/ttf'};base64,${Buffer.from(bytes).toString('base64')}`,
-      fontWeight: font.fontWeight,
-      fontStyle: font.fontStyle,
-    })
+    out.push(
+      Object.freeze({
+        family: font.family,
+        src: `data:${MIME[extension] ?? 'font/ttf'};base64,${Buffer.from(bytes).toString('base64')}`,
+        fontWeight: font.fontWeight,
+        fontStyle: font.fontStyle,
+      }),
+    )
   }
+  return Object.freeze(out)
+}
+
+/** The fonts registered in this thread's react-pdf store, by content key. */
+let current: { readonly key: string; readonly families: readonly string[] } = {
+  key: fontsKey([]),
+  families: [],
+}
+
+/**
+ * A stable key for a font list (to tell whether a worker already has it).
+ *
+ * @example
+ * fontsKey(fonts) // 'f3a1…'
+ */
+export function fontsKey(fonts: readonly PdfFont[]): string {
+  return createHash('sha256').update(JSON.stringify(fonts)).digest('hex')
+}
+
+/**
+ * Make react-pdf's store (global to the thread) hold exactly these fonts besides the standard
+ * ones: families from an earlier list are removed first, so a changed file never leaves its old
+ * source behind.
+ *
+ * @example
+ * loadFonts(fonts)
+ */
+export function loadFonts(fonts: readonly PdfFont[]): void {
+  const key = fontsKey(fonts)
+  if (key === current.key) return
+  const store = Font.getRegisteredFonts() as Record<string, unknown>
+  for (const family of current.families) delete store[family]
+  for (const font of fonts) Font.register({ ...font })
+  current = { key, families: [...new Set(fonts.map((font) => font.family))] }
 }
 
 async function readFontFile(root: string, src: string, where: string): Promise<Uint8Array> {

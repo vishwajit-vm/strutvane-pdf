@@ -5,6 +5,8 @@ export default defineConfig({
     index: 'src/index.ts',
     provider: 'src/provider.ts',
     installer: 'src/installer.ts',
+    // The render worker's entry: loaded by URL from the pool (src/render/pool.ts), not imported.
+    'render-worker': 'src/render/worker.ts',
   },
   format: 'esm',
   platform: 'node',

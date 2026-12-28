@@ -22,7 +22,11 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.shutdown()
 })
 
-async function boot(pdfConfig?: unknown, files: Record<string, string | Uint8Array> = {}) {
+async function boot(
+  pdfConfig?: unknown,
+  files: Record<string, string | Uint8Array> = {},
+  more: Record<string, Record<string, unknown>> = {},
+) {
   const basePath = tempDir('pdf-app-')
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(join(basePath, path, '..'), { recursive: true })
@@ -43,6 +47,9 @@ async function boot(pdfConfig?: unknown, files: Record<string, string | Uint8Arr
       ...(pdfConfig === undefined
         ? {}
         : { pdf: defineConfig(() => pdfConfig as Record<string, unknown>) }),
+      ...Object.fromEntries(
+        Object.entries(more).map(([name, value]) => [name, defineConfig(() => value)]),
+      ),
     })
     .withProviders([PdfServiceProvider])
     .create()
@@ -102,7 +109,23 @@ describe('PdfServiceProvider', () => {
       { fonts: [{ family: 'Brand', src: 'resources/fonts/brand.ttf' }] },
       { 'resources/fonts/brand.ttf': new Uint8Array([0, 1, 0, 0]) },
     )
-    expect(app.make(PdfServiceToken).settings.fonts[0]?.family).toBe('Brand')
+    const service = app.make(PdfServiceToken)
+    expect(service.settings.fonts[0]?.family).toBe('Brand')
+    expect(service.fonts).toEqual([
+      expect.objectContaining({ family: 'Brand', src: 'data:font/ttf;base64,AAEAAA==' }),
+    ])
+  })
+
+  it("refuses tenants' keys outside a tenant context when config/tenancy.ts enables tenancy", async () => {
+    const key = 'tenants/01937e2a-0000-7000-8000-00000000000b/x.pdf'
+    const on = await boot(undefined, {}, { tenancy: { enabled: true } })
+    await expect(
+      on.app.run(() => pdf().store(LinesPdf, { lines: ['a'] }, { key })),
+    ).rejects.toMatchObject({ code: 'pdf_invalid_target' })
+    const off = await boot(undefined, {}, { tenancy: { enabled: false } })
+    await expect(
+      off.app.run(() => pdf().store(LinesPdf, { lines: ['a'] }, { key })),
+    ).resolves.toBeDefined()
   })
 
   it('says pdf_not_installed without the provider', async () => {

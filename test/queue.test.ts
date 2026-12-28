@@ -196,6 +196,32 @@ describe('the job', () => {
     expect(await storage.disk().exists('a.pdf')).toBe(false)
   })
 
+  it('does not retry a timeout or a renderer failure: another attempt would spend the time again', async () => {
+    for (const code of ['pdf_timeout', 'pdf_render_failed'] as const) {
+      const slow = queued({ driver: 'slow' })
+      slow.service.extend({
+        name: 'slow',
+        async render() {
+          throw new PdfError(code)
+        },
+      })
+      slow.service.template('lines', LinesPdf)
+      const { ctx, fail } = context()
+      await slow.job.perform(
+        {
+          template: 'lines',
+          props: { lines: ['a'] },
+          key: 'a.pdf',
+          disk: null,
+          visibility: 'private',
+          images: {},
+        },
+        ctx,
+      )
+      expect(fail).toHaveBeenCalledWith(code)
+    }
+  })
+
   it('retries errors that may pass next time', async () => {
     const { service, job } = queued({ limits: { maxConcurrent: 1, maxQueued: 1 } })
     service.template('lines', LinesPdf)
@@ -203,7 +229,7 @@ describe('the job', () => {
     flaky.service.extend({
       name: 'flaky',
       async render() {
-        throw new PdfError('pdf_timeout')
+        throw new PdfError('pdf_busy')
       },
     })
     flaky.service.template('lines', LinesPdf)
@@ -216,7 +242,7 @@ describe('the job', () => {
       images: {},
     }
     const { ctx, fail } = context()
-    await expect(flaky.job.perform(data, ctx)).rejects.toMatchObject({ code: 'pdf_timeout' })
+    await expect(flaky.job.perform(data, ctx)).rejects.toMatchObject({ code: 'pdf_busy' })
     expect(fail).not.toHaveBeenCalled()
     await expect(
       job.perform(data, context(AbortSignal.abort(new Error('shutdown'))).ctx),

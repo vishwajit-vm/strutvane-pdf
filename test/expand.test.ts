@@ -11,16 +11,16 @@ import {
   createElement as h,
   lazy,
   memo,
-  type ReactElement,
   type ReactNode,
   useState,
 } from 'react'
 import { describe, expect, it } from 'vitest'
 import { PdfError } from '../src/errors.ts'
 import { DEFAULT_LIMITS, type PdfLimits } from '../src/limits.ts'
+import { PageNumber } from '../src/page-number.ts'
 import { Document, Image, Link, Page, Svg, Text, View } from '../src/primitives.ts'
 import { LINK_SCHEMES } from '../src/settings.ts'
-import { expandDocument, MAX_DEPTH } from '../src/template/expand.ts'
+import { expandDocument, MAX_DEPTH, type PdfNode } from '../src/template/expand.ts'
 import { dataUri, jpegHeader, onePage, png } from './helpers/fixtures.ts'
 
 /** A script URL, kept in one place: every use is a refusal test. */
@@ -45,12 +45,17 @@ function failure(node: ReactNode, limits: Partial<PdfLimits> = {}): PdfError {
   throw new Error('expected a PdfError')
 }
 
-/** The element tree as plain data: [type, props-without-children, ...children]. */
-function shape(node: ReactElement | string): unknown {
+/** The node tree as nested arrays: [type, props, ...children]. */
+function shape(node: PdfNode | string): unknown {
   if (typeof node === 'string') return node
-  const { children, ...props } = node.props as { children?: unknown }
-  const list = children === undefined ? [] : Array.isArray(children) ? children : [children]
-  return [node.type, props, ...list.map((child) => shape(child as ReactElement | string))]
+  return [node.type, node.props, ...node.children.map(shape)]
+}
+
+/** The first page's children. */
+function pageChildren(tree: PdfNode): readonly (PdfNode | string)[] {
+  const page = tree.children[0]
+  if (page === undefined || typeof page === 'string') throw new Error('no page')
+  return page.children
 }
 
 describe('expansion', () => {
@@ -74,8 +79,8 @@ describe('expansion', () => {
           undefined,
         ),
       )
-    const { element, stats } = expand(h(Invoice, { lines: ['a', 'b'] }))
-    expect(shape(element)).toEqual([
+    const { tree, stats } = expand(h(Invoice, { lines: ['a', 'b'] }))
+    expect(shape(tree)).toEqual([
       'DOCUMENT',
       { title: 'Invoice' },
       [
@@ -93,8 +98,8 @@ describe('expansion', () => {
   })
 
   it('drops text outside Text, Link, Note and Tspan (react-pdf would warn on the console)', () => {
-    const { element } = expand(onePage(h(View, null, 'stray', 5n, h(Text, null, 'kept'))))
-    expect(shape(element)).toEqual([
+    const { tree } = expand(onePage(h(View, null, 'stray', 5n, h(Text, null, 'kept'))))
+    expect(shape(tree)).toEqual([
       'DOCUMENT',
       {},
       ['PAGE', { size: 'A4' }, ['VIEW', {}, ['TEXT', {}, 'kept']]],
@@ -239,32 +244,32 @@ describe('budgets', () => {
 })
 
 describe('content checks', () => {
-  it('turns byte and data: images into checked Buffers', () => {
+  it('turns byte and data: images into checked byte copies, one per image', () => {
     const bytes = png(2, 2)
-    const { element, stats } = expand(
+    const { tree, stats } = expand(
       onePage(
         h(Image, { src: bytes }),
         h(Image, { source: dataUri(bytes) }),
         h(Image, { src: jpegHeader(4, 4) }),
+        h(Image, { src: bytes }),
       ),
     )
-    const page = (element.props as { children: ReactElement }).children
-    const images = (page.props as { children: ReactElement[] }).children
+    const images = pageChildren(tree) as PdfNode[]
     for (const image of images) {
-      const props = image.props as { src: unknown; source?: unknown }
-      expect(Buffer.isBuffer(props.src)).toBe(true)
-      expect(props.source).toBeUndefined()
+      expect(image.props['src']).toBeInstanceOf(Uint8Array)
+      expect(image.props['source']).toBeUndefined()
     }
+    expect(images[0]?.props['src']).toBe(images[3]?.props['src'])
     expect(stats.imageBytes).toBe(bytes.length * 2 + jpegHeader(4, 4).length)
+    expect(stats.imagePixels).toBe(4 * 3 + 16)
   })
 
   it('copies image bytes, so later changes by the app do not reach the render', () => {
     const bytes = png(2, 2)
-    const { element } = expand(onePage(h(Image, { src: bytes })))
+    const { tree } = expand(onePage(h(Image, { src: bytes })))
     bytes.fill(0)
-    const page = (element.props as { children: ReactElement }).children
-    const image = (page.props as { children: ReactElement }).children
-    expect((image.props as { src: Buffer }).src[0]).toBe(0x89)
+    const image = pageChildren(tree)[0] as PdfNode
+    expect((image.props['src'] as Uint8Array)[0]).toBe(0x89)
   })
 
   it('reports every refused part at once, with paths', () => {
@@ -272,10 +277,10 @@ describe('content checks', () => {
     const error = failure(
       onePage(
         h(Logo),
-        h(Image, { src: { uri: 'http://169.254.169.254/' } }),
+        h('IMAGE', { src: { uri: 'http://169.254.169.254/' } }),
         h(Image, { src: '/etc/passwd' }),
         h(Image, { src: 'file:///etc/passwd' }),
-        h(Image, { src: () => 'x' }),
+        h('IMAGE', { src: () => 'x' }),
         h('IMAGE', {}),
         h(Image, { src: Buffer.from('GIF89a') }),
         h(Image, { src: 'data:image/png;base64,AAAA' }),
@@ -284,7 +289,7 @@ describe('content checks', () => {
         h('VIEW', { srcSet: 'https://evil.example/a.png 1x' }),
         h('VIEW', { layout: () => null }),
         h('CANVAS', { paint: () => null }),
-        h(Svg, null, h('IMAGE', { href: 'https://evil.example/x' })),
+        h(Svg, null, h('RECT', { xlinkHref: '#logo' })),
       ),
     )
     expect(error.code).toBe('pdf_content_refused')
@@ -299,16 +304,18 @@ describe('content checks', () => {
       'image_format',
       'unsafe_link',
       'unsafe_link',
-      'remote_image',
+      'unsupported_prop',
+      'unsupported_prop',
       'unsupported_element',
-      'unsupported_element',
-      'image_missing',
+      'unsupported_prop',
     ])
     expect(error.issues[0]?.path).toEqual(['DOCUMENT', 'PAGE', 'Logo', 'IMAGE'])
     expect(error.issues[8]?.message).toContain('https, http, mailto, tel')
+    expect(error.issues[10]?.message).toBe('The prop srcSet is not supported on this element.')
+    expect(error.issues[13]?.message).toBe('The prop xlinkHref is not supported on this element.')
   })
 
-  it('enforces image sizes, pixels and the total', () => {
+  it('enforces image sizes, pixels per image and in total, and bytes in total', () => {
     const bytes = png(10, 10)
     expect(failure(onePage(h(Image, { src: bytes })), { maxImageBytes: 10 }).issues[0]?.code).toBe(
       'image_too_large',
@@ -319,86 +326,184 @@ describe('content checks', () => {
     expect(failure(onePage(h(Image, { src: bytes })), { maxImagePixels: 99 }).issues[0]?.code).toBe(
       'image_too_many_pixels',
     )
-    const total = failure(onePage(h(Image, { src: bytes }), h(Image, { src: bytes })), {
+    const total = failure(onePage(h(Image, { src: bytes }), h(Image, { src: png(10, 10) })), {
       maxTotalImageBytes: bytes.length + 1,
     })
     expect(total.issues.map((i) => i.code)).toEqual(['images_too_large'])
+    const reused = failure(
+      onePage(...Array.from({ length: 5 }, (_, i) => h(Image, { key: i, src: bytes }))),
+      { maxTotalImagePixels: 450 },
+    )
+    expect(reused.issues.map((i) => i.code)).toEqual(['images_too_many_pixels'])
   })
 
-  it('refuses huge pages', () => {
+  it('checks page sizes', () => {
     for (const size of [
       [20_000, 100],
       { width: 100, height: 20_000 },
-      [Number.POSITIVE_INFINITY, 1],
+      [Number.POSITIVE_INFINITY, 100],
+      [10, 10],
+      [-100, 100],
+      ['1000in', 100],
+      { width: '10in', height: 100 },
+      { width: 100, height: 100, extra: 1 },
+      '1000in',
+      5,
+      [100],
     ])
-      expect(failure(h(Document, null, h('PAGE', { size }))).issues[0]?.code).toBe('page_too_large')
-    expect(() => expand(h(Document, null, h(Page, { size: [600, 800] })))).not.toThrow()
-    expect(() => expand(h(Document, null, h(Page, { size: 'LETTER' })))).not.toThrow()
+      expect(failure(h(Document, null, h('PAGE', { size }))).issues[0]?.code).toBe('page_size')
+    for (const size of ['A4', 'LETTER', '4A0', 'RA2', 600, [600, 800], { width: 600, height: 800 }])
+      expect(() => expand(h(Document, null, h('PAGE', { size })))).not.toThrow()
   })
 
   it('allows safe links and anchors, removes key and ref', () => {
-    const { element } = expand(
+    const { tree } = expand(
       onePage(
         h(Link, { src: 'https://example.com', key: 'k' }, 'site'),
         h(Link, { src: '#top' }, 'top'),
       ),
     )
-    const page = (element.props as { children: ReactElement }).children
-    const [first] = (page.props as { children: ReactElement[] }).children
-    const props = first?.props as { readonly src?: string } | undefined
-    expect(props?.src).toBe('https://example.com')
-    expect(first?.key).toBeNull()
+    const [first] = pageChildren(tree) as PdfNode[]
+    expect(first?.props).toEqual({ src: 'https://example.com' })
   })
-})
 
-describe('render props', () => {
-  it('wraps render props: their output is expanded and checked', () => {
-    const { element } = expand(
-      onePage(
-        h(Text, { render: ({ pageNumber }: { pageNumber: number }) => `Page ${pageNumber}` }),
+  it('refuses props whose values could write into the file', () => {
+    const error = failure(
+      h(
+        'DOCUMENT',
+        {
+          pageMode: 'UseNone /OpenAction << /S /JavaScript >>',
+          pageLayout: 'x',
+          language: 'en US',
+        },
+        h(
+          'PAGE',
+          { orientation: 'sideways', dpi: 300 },
+          h('TEXT', { id: 'a b', bookmark: { title: 'x', action: 'y' } }, 'x'),
+          h('TEXT_INPUT', { format: { type: 'number', currency: '"); app.alert(1); //' } }),
+          h('CHECKBOX', { onState: 'Yes /AA << >>' }),
+          h('VIEW', { style: { color: 'red /AA' } }),
+          h('VIEW', { style: { color: () => 'red' } }),
+          h('VIEW', { style: [[{ color: 'red' }]] }),
+          h(Svg, null, h('PATH', { d: 'M0 0 /JS' })),
+        ),
       ),
     )
-    const page = (element.props as { children: ReactElement }).children
-    const text = (page.props as { children: ReactElement }).children
-    const render = (text.props as { render: (args: unknown) => unknown }).render
-    expect(render({ pageNumber: 2 })).toEqual(['Page 2'])
+    expect(error.issues.map((i) => [i.code, i.params?.['name']])).toEqual([
+      ['invalid_prop', 'pageMode'],
+      ['invalid_prop', 'pageLayout'],
+      ['invalid_prop', 'language'],
+      ['invalid_prop', 'orientation'],
+      ['unsupported_prop', 'dpi'],
+      ['invalid_prop', 'id'],
+      ['invalid_prop', 'bookmark'],
+      ['unsupported_element', 'TextInput'],
+      ['unsupported_element', 'Checkbox'],
+      ['invalid_prop', 'style'],
+      ['invalid_prop', 'style'],
+      ['invalid_prop', 'style'],
+      ['invalid_prop', 'd'],
+    ])
+  })
 
-    const viewRender = expandRender(
-      h(View, { render: () => h(Image, { src: 'https://evil.example/x.png' }) }),
-    )
-    expect(() => viewRender({})).toThrow(PdfError)
-    try {
-      viewRender({})
-    } catch (error) {
-      expect((error as PdfError).code).toBe('pdf_content_refused')
-    }
+  it('accepts the props a real invoice uses', () => {
+    const created = new Date('2026-12-28T00:00:00Z')
+    expect(() =>
+      expand(
+        h(
+          Document,
+          {
+            title: 'Invoice',
+            author: 'Shop',
+            language: 'en-GB',
+            pageMode: 'useOutlines',
+            pageLayout: 'oneColumn',
+            pdfVersion: '1.7',
+            creationDate: created,
+          },
+          h(
+            Page,
+            {
+              size: 'A4',
+              orientation: 'portrait',
+              style: { padding: 40, fontFamily: 'Helvetica' },
+              wrap: true,
+            },
+            h(View, {
+              id: 'top',
+              fixed: true,
+              style: [{ flexDirection: 'row' }, { gap: 4 }],
+              bookmark: { title: 'Top', expanded: true },
+            } as never),
+            h(
+              Text,
+              {
+                orphans: 2,
+                widows: 2,
+                style: { '@media max-width: 400': { fontSize: 8 } } as never,
+              },
+              'Total',
+            ),
+            h(PageNumber, { format: 'Page {pageNumber} of {totalPages}' }),
+            h('NOTE', { fixed: true }, 'note'),
+            h(
+              Svg,
+              { width: 100, height: 50, viewBox: '0 0 100 50' },
+              h(
+                'LINEAR_GRADIENT',
+                { id: 'g', x1: 0, x2: 1 },
+                h('STOP', { offset: '0%', stopColor: '#fff' }),
+              ),
+              h('RECT', {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 50,
+                fill: 'url(#g)',
+                transform: 'rotate(45 50 25)',
+              }),
+              h('IMAGE', { src: png(2, 2), x: 1, y: 1, width: 10, height: 10 }),
+              h('TEXT', { x: 5, y: 20, fontSize: 10 }, h('TSPAN', { fill: 'red' }, 'svg text')),
+            ),
+          ),
+        ),
+      ),
+    ).not.toThrow()
+  })
 
-    const throwing = expandRender(
-      h(View, {
-        render: () => {
-          throw new Error('secret')
-        },
-      }),
+  it('checks page number formats', () => {
+    expect(() =>
+      expand(onePage(h(PageNumber, { format: '{pageNumber}/{totalPages}' }))),
+    ).not.toThrow()
+    expect(failure(onePage(h(PageNumber, { format: '{process.env}' }))).issues[0]?.code).toBe(
+      'invalid_prop',
     )
-    expect(() => throwing({})).toThrow('A render prop of VIEW threw while rendering.')
-    const pdfThrow = expandRender(
-      h(View, {
-        render: () => {
-          throw new PdfError('pdf_timeout')
-        },
-      }),
+    expect(failure(onePage(h(PageNumber, { format: 'x'.repeat(201) }))).issues[0]?.code).toBe(
+      'invalid_prop',
     )
-    expect(() => pdfThrow({})).toThrow(PdfError)
-    const big = expandRender(
-      h(View, { render: () => Array.from({ length: 3000 }, (_, i) => h(View, { key: i })) }),
+  })
+
+  it('refuses callbacks: render, layout and hyphenation run outside the checks', () => {
+    const error = failure(
+      onePage(
+        h('TEXT', { render: () => 'x' }),
+        h('VIEW', { render: () => null }),
+        h('TEXT', { hyphenationCallback: (w: string) => [w] }, 'x'),
+      ),
     )
-    expect(() => big({})).toThrow('limits.maxNodes')
+    expect(error.issues.map((i) => i.params?.['name'])).toEqual([
+      'render',
+      'render',
+      'hyphenationCallback',
+    ])
+  })
+
+  it('cleans prop names taken from data', () => {
+    const error = failure(onePage(h('VIEW', { 'a"><b': 1, '': 2 })))
+    expect(error.issues.map((i) => i.params?.['name'])).toEqual(['ab', '(unnamed)'])
+  })
+
+  it('refuses unknown props on text outside an Svg', () => {
+    expect(failure(onePage(h('TSPAN', { fill: 'red' }))).issues[0]?.code).toBe('unsupported_prop')
   })
 })
-
-function expandRender(node: ReactElement): (args: unknown) => unknown {
-  const { element } = expand(onePage(node))
-  const page = (element.props as { children: ReactElement }).children
-  const inner = (page.props as { children: ReactElement }).children
-  return (inner.props as { render: (args: unknown) => unknown }).render
-}

@@ -18,8 +18,9 @@ PDFs (invoices, reports) from React templates for Strutvane apps, in the spirit 
 ## Gotchas
 
 - Templates are **expanded by this package** (function components called, memo/forwardRef unwrapped) before react-pdf sees them: react-pdf's reconciler prints a throwing component with `console.error` (captured at load), so it must only ever receive primitives. Hooks are not available in templates.
-- react-pdf fetches `http(s)` image/font sources and reads local paths. The checks in `src/template/` allow only bytes and `data:` PNG/JPEG images; `srcSet`, `Canvas` and `layout` props are refused. Keep `@react-pdf/renderer` pinned exactly and re-run `test/attack.test.ts` on every update.
-- react-pdf's `Font` store is global to the process; fonts are registered from memory (`data:` sources) at boot.
+- react-pdf fetches `http(s)` image/font sources, reads local paths, merges `xlinkHref` targets and writes some prop strings into the file raw. So `src/template/props.ts` is an **allow-list** per element (unknown props refused, values checked), callbacks and form fields are refused, images are only checked bytes. `@react-pdf/*` and `pdfkit` are pinned exactly and checked at runtime (`src/render/versions.ts`); on an update, re-read what each new prop does and re-run `test/attack.test.ts`.
+- Renders run in worker threads (`src/render/pool.ts`, entry `src/render/worker.ts` built as `dist/render-worker.mjs`), so a timeout terminates the layout and `maxMemoryMb` caps its heap. The expanded tree crossing to the worker must stay plain data (structured clone).
+- react-pdf's `Font` store is global to its thread; the worker holds exactly the app's fonts (`loadFonts`), read once at boot as `data:` sources.
 
 ## Commands
 

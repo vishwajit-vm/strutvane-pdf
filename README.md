@@ -17,8 +17,9 @@
 - `pdf().download(...)` / `pdfResponse(...)`: a download with safe headers (`Content-Disposition` with an ASCII and a UTF-8 file name, `nosniff`, `no-store`).
 - `pdf().store(...)`: a private file on a framework disk, inside the current team's folder in a tenancy app.
 - `pdf().queue(...)`: a registered template rendered on a queue worker and stored.
-- Limits on pages, bytes, elements, text, images, time and concurrent renders.
+- Limits on pages, bytes, elements, text, images, time, memory and concurrent renders. Renders run in worker threads, so a slow document never blocks the app's requests, and one that passes its time or memory limit is stopped for real.
 - **Nothing is fetched or read while rendering**: images are bytes, fonts are files read once at boot.
+- **Only known props reach the renderer**: each element accepts a fixed list of props with checked values, so data can't add actions, scripts or form fields to the file.
 
 ## Install
 
@@ -32,7 +33,7 @@ A template is a plain function of its props that returns a `Document`. Templates
 
 ```ts
 import { createElement as h } from 'react'
-import { Document, Image, Page, StyleSheet, Text, View } from '@strutvane/pdf'
+import { Document, Image, Page, PageNumber, StyleSheet, Text, View } from '@strutvane/pdf'
 
 const styles = StyleSheet.create({ page: { padding: 40, fontSize: 11 }, total: { fontWeight: 700 } })
 
@@ -54,7 +55,7 @@ export function InvoicePdf({ number, lines, total, logo }: InvoiceProps) {
       h(Text, null, `Invoice ${number}`),
       lines.map((line, i) => h(View, { key: i }, h(Text, null, `${line.label}  ${line.amount}`))),
       h(Text, { style: styles.total }, `Total ${total}`),
-      h(Text, { fixed: true, render: ({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}` }),
+      h(PageNumber, { format: '{pageNumber} / {totalPages}' }),
     ),
   )
 }
@@ -65,7 +66,8 @@ Rules, all checked before rendering (`pdf_content_refused` lists every problem a
 - **Images** are PNG or JPEG **bytes** (a `Buffer`) or `data:image/png|jpeg;base64,` URLs. URLs, file paths, `{ uri }` objects, functions and `srcSet` are refused: read images first, for example with `await pdf().image('branding/logo.png')` (a framework disk, inside the current team).
 - **Links** use `https`, `http`, `mailto` or `tel` (`config/pdf.ts` `links.schemes`) or point to an `#anchor`.
 - **No hooks, async, class or context components**: load the data, then render. A component that throws becomes `pdf_template_failed` (its message stays out of logs and responses; the original is the error's `cause`).
-- `Canvas` and `layout` callbacks are not supported; `render` callbacks (page numbers, running headers) are, and their output is checked too.
+- **Props** come from a fixed list per element (style, layout, ids, bookmarks, document metadata, SVG attributes); others get `unsupported_prop`, odd values `invalid_prop`. Page sizes are names (`A4`, `LETTER`) or 36–14,400 points per side.
+- **No callbacks** (`render`, `layout`, `hyphenationCallback`) and **no form fields, `Canvas`, `List` or `Marker`**: callbacks run during layout, outside the checks. Page numbers use `PageNumber` with a format (`{pageNumber}`, `{totalPages}`).
 
 ## App code
 
@@ -107,18 +109,20 @@ Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems)
 | `limits.maxImageBytes` | 5 MiB (max 100 MiB) | per image |
 | `limits.maxTotalImageBytes` | 20 MiB (max 500 MiB) | |
 | `limits.maxImagePixels` | 25,000,000 | width × height from the header |
-| `limits.timeoutMs` | 30,000 (max 600,000) | |
+| `limits.maxTotalImagePixels` | 50,000,000 (max 2,000,000,000) | summed over every use of every image |
+| `limits.maxMemoryMb` | 512 (64–8,192) | heap of the render worker |
+| `limits.timeoutMs` | 30,000 (max 600,000) | the worker is stopped at the deadline |
 | `limits.maxConcurrent` | 2 (max 64) | renders at once in this process |
 | `limits.maxQueued` | 20 (max 10,000) | renders waiting; more get `pdf_busy` |
-| `queue` | `{ connection: null, queue: null, tries: 3, timeout: 120 }` | queued renders |
+| `queue` | `{ connection: null, queue: null, tries: 3, timeout: 120 }` | queued renders; only `pdf_busy` and storage outages are retried |
 
 Helvetica, Times and Courier need no setup.
 
 ## Known limits of 0.1
 
-- Layout is synchronous CPU work and can't be interrupted: after a timeout the render slot stays taken until layout really ends, so a burst can't run more than `maxConcurrent` at once. The element and text budgets bound how long one layout can take.
-- A JPEG whose header passes the checks but whose data is corrupt is dropped by react-pdf with a console warning instead of failing the render.
-- react-pdf's font store is global to the process: fonts listed by two apps in one process share families.
+- The first render in a process starts a worker, which loads the renderer (about a second on a quiet machine). Workers are reused and stop after 30 s idle.
+- A JPEG whose header passes the checks but whose data is corrupt is dropped by react-pdf (with a warning the worker swallows) instead of failing the render.
+- `@react-pdf/*` and `pdfkit` are pinned exactly; the worker refuses to render with any other version (`pdf_render_failed` names it), because the checks were written against these.
 
 ## Development
 

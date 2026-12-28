@@ -7,7 +7,8 @@
  *
  * 1. the framework's `sanitizeFileName` (NFC, path parts, control and bidi characters removed,
  *    at most 200 characters, never empty);
- * 2. `.pdf` is added when there is no extension;
+ * 2. `.pdf` is added unless the name already ends with it (a download named `report.html` would
+ *    be saved, and opened, as HTML);
  * 3. it is written twice: an ASCII fallback in `filename` (everything outside printable ASCII,
  *    and `"`, `\`, `%`, `;`, replaced by `_`) and the RFC 8187 UTF-8 encoding in `filename*`
  *    (RFC 6266 §4.3: readers that understand `filename*` prefer it);
@@ -27,7 +28,7 @@ import type { PdfDocument } from './document.ts'
  * const options: PdfResponseOptions = { filename: 'Invoice 42.pdf', inline: false }
  */
 export interface PdfResponseOptions {
-  /** The download name (sanitised; `.pdf` added when it has no extension). */
+  /** The download name (sanitised; `.pdf` added unless it ends with it). */
   readonly filename: string
   /** Ask the browser to show the file instead of saving it. Default `false` (attachment). */
   readonly inline?: boolean
@@ -47,7 +48,7 @@ export interface PdfResponseOptions {
  */
 export function contentDisposition(filename: string, inline = false): string {
   let name = sanitizeFileName(filename)
-  if (!/\.[A-Za-z0-9]{1,8}$/.test(name)) name = `${name}.pdf`
+  if (!/\.pdf$/i.test(name)) name = `${name}.pdf`
   const ascii = name.replace(/[^\x20-\x7e]|["\\%;]/g, '_')
   const encoded = encodeURIComponent(name).replace(
     /['()*]/g,

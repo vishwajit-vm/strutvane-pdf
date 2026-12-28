@@ -110,7 +110,7 @@ export const PROBLEMS: Readonly<Record<PdfErrorCode, PdfProblem>> = Object.freez
 
 /**
  * Issue codes and their messages (`:max` and `:min` are limits of ours, `:name` an element or
- * component name from the template's code, never from its props).
+ * prop name, cleaned to letters, digits and `_`).
  *
  * @example
  * ISSUE_MESSAGES.remote_image // 'Images must be PNG or JPEG bytes or data: URLs; nothing is fetched.'
@@ -121,11 +121,14 @@ export const ISSUE_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   image_format: 'This image is not a valid PNG or JPEG.',
   image_too_large: 'An image may have at most :max bytes.',
   image_too_many_pixels: 'An image may have at most :max pixels.',
+  images_too_many_pixels: 'All image uses together may have at most :max pixels.',
   images_too_large: 'All images together may have at most :max bytes.',
   image_not_found: 'This image does not exist.',
   unsafe_link: 'Links must use one of the schemes :schemes, or point to an #anchor.',
   unsupported_element: 'The element :name is not supported.',
-  page_too_large: 'A page side may be at most :max points.',
+  unsupported_prop: 'The prop :name is not supported on this element.',
+  invalid_prop: 'The value of :name is not allowed.',
+  page_size: 'A page size is a name such as A4, or sides from :min to :max points.',
 })
 
 /** The most issues one problem carries. */

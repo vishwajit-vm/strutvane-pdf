@@ -7,12 +7,21 @@ Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE).
 - Source: settings and limits, error catalog (`PdfError` is a framework `StrutvaneError`; codes registered with the error registry), template expansion and checks (`src/template/`), render slots, react-pdf driver (page count from `onRender`, fail closed), service (render, download, store, image, queue, template, extend), queue job, fonts, provider, installer.
 - Tests: 16 files (unit, attack-style with a local HTTP server and `fetch`/console spies, fuzzed parsers and headers, real `Application` boot, real installer kit, type-level).
 - README.
+- Self-review round (security-reviewer agent): hardening with regression tests for each class:
+  - per-element prop allow-list with value checks (`src/template/props.ts`); callbacks, form fields, `Canvas`, `List`, `Marker` refused; `PageNumber` (format string) replaces `render` callbacks;
+  - renders run in worker threads (`src/render/`): real timeout (terminate), heap cap `limits.maxMemoryMb`, renderer console output swallowed;
+  - `limits.maxTotalImagePixels` (summed per use), page size bounds;
+  - exact pins of `@react-pdf/{layout,render,image,font,primitives}` and `pdfkit`, checked at runtime;
+  - queued renders retry only `pdf_busy` and non-package errors;
+  - downloads always end in `.pdf`;
+  - tenancy apps: keys under the tenants' folder refused outside a tenant context.
+- Tests: 18 files, 256 passing locally *(agent-reported until the coordinator re-runs)*.
 
 ## Next
-- Gate 3x under the lane lock, security review, fixes with regression tests, gate 3x again, package PR (held until RFC-0032 is accepted).
+- Update RFC-0032 (hub `rfc/pdf`) for the hardening round; gate 3x under the lane lock; re-review; package PR (held until RFC-0032 is accepted).
 
 ## Framework gaps (RFC-0032 §10)
-1. No storage `isPrivate`/visibility read; 2. no ranged read (image reads stream and stop at the limit); 3. no exception-renderer registry for add-ons (`problemResponse` / `bootstrap/app.ts` instead; codes are registered with `ErrorRegistryToken`); 4. no `JobRegistryToken` (the job is registered on `QueueManagerToken.jobs`); 5. tenancy for reads relies on `currentTenant()` + `StorageManager.forTenant`.
+1. No storage `isPrivate`/visibility read; 2. no ranged read (image reads stream and stop at the limit); 3. no exception-renderer registry for add-ons (`problemResponse` / `bootstrap/app.ts` instead; codes are registered with `ErrorRegistryToken`); 4. no `JobRegistryToken` (the job is registered on `QueueManagerToken.jobs`); 5. tenancy for reads relies on `currentTenant()` + `StorageManager.forTenant`; 6. no framework flag for "tenancy on" (the provider reads `config/tenancy.ts` `enabled`) and no way to ask a disk for the tenants' root (derived from `tenantPrefix`).
 
 ## How to verify
 - `npm ci` then `npm run ci`.
