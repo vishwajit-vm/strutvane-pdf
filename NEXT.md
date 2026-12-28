@@ -37,12 +37,12 @@ Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE).
 9. `engines.node >=24.3` kept and justified in the README (docs/19 R5; within D3's Node 24 minimum).
 10. README security notes: `image(key)` is not an authorization check; queued props are signed, not encrypted; later drivers ship inside the package.
 
-Local run (not the gate): 22 files, 308 tests passed, coverage 98.28/94.67/98.23/99.24 *(agent-reported)*.
-
 Security review of the delta c25a22f..6525bff (security-reviewer agent, 2026-12-29): no critical, high or medium. Handled: server-error problem bodies now show only the code's title and hint unless `app.debug` (verbose); `pdf().text()` removed (it rendered any key). Left as notes: the public-disk warning checks only the configured/default disk, not per-call `disk` options (becomes a refusal with `isPrivate()`, framework#76); the pool doesn't tie a worker's detail key to its code (catalog text only, nothing injectable).
 
+Gate 3x green at b730831 under the lane-c lock (2026-12-29 04:18–04:23 IST: npm ci, then `npm run ci` 309 passed each run, 22 files, coverage 98.28/94.7/98.23/99.24; Biome, tsc, tsdown clean) *(agent-reported until the coordinator re-runs)*.
+
 Next:
-- Gate 3x under lane c (`.gate-lock-c`, `capped-c.cmd`); push; PR body "RFC-0032 accepted in hub#94".
+- PR #1 (not merged): coordinator gate 3x, CI on the three OSes, then merge; tooling manifest target for `pdf`; npm trusted publisher + `RELEASE_ENABLED` (the lead).
 
 ## Earlier gate
 - Gate 3x green at f55cbc3 under the lane-a lock (2026-12-29 00:17–00:19 IST: npm ci, then `npm run ci` 279 passed each run, coverage 98.23/94.4/98.57/99.18) *(agent-reported until the coordinator re-runs)*.
