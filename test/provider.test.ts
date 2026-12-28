@@ -159,7 +159,6 @@ describe('PdfServiceProvider', () => {
       detail: 'O documento tem mais de 2 páginas.',
     })
     expect((await body('en')).title).toBe(PDF_MESSAGES['pdf.too_large.title'])
-    expect(app.run(() => pdf().text('pdf.detail.bytes', { max: 1 }))).toContain('1 bytes')
   })
 
   it('warns at boot when the disk PDFs are stored on is public', async () => {

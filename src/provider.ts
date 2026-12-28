@@ -85,6 +85,7 @@ export class PdfServiceProvider extends ServiceProvider {
         return {
           ...(app.container.has(MessagesToken) ? { messages: app.make(MessagesToken) } : {}),
           ...(locale === undefined ? {} : { locale }),
+          verbose: app.configRepository.boolean('app.debug', false),
         }
       },
     })

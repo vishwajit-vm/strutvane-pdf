@@ -188,18 +188,25 @@ export class PdfError extends StrutvaneError {
    * The RFC 9457 body, its texts from `source.messages` in `source.locale` when given (the
    * app's catalog, `pdf().problem(error)` passes it), else in English.
    *
+   * A server error (status 500 and up) answers with the code's own title and hint only, unless
+   * `source.verbose` is set: its specific detail names config paths, disks or renderer versions,
+   * which are for the operator (the log has them in `error.message`). Client errors (413, 422)
+   * and 503s keep their detail: it says what to change.
+   *
    * @example
    * Response.json(error.toProblem({ messages, locale: 'pt-BR' }), { status: error.status })
    */
   toProblem(source: PdfTextSource = {}): PdfProblemBody {
     const params = this.params as PdfParams
+    const specific = this.status < 500 || this.status === 503 || source.verbose === true
+    const title = pdfText(codeKey(this.code, 'title'), params, source)
     return {
       type: 'about:blank',
-      title: pdfText(codeKey(this.code, 'title'), params, source),
+      title,
       status: this.status,
       code: this.code,
-      detail: pdfText(this.detailKey, params, source),
-      hint: pdfText(this.hintKey, params, source),
+      detail: specific ? pdfText(this.detailKey, params, source) : title,
+      hint: pdfText(specific ? this.hintKey : codeKey(this.code, 'hint'), params, source),
       ...(this.issues.length === 0
         ? {}
         : {

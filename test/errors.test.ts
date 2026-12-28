@@ -114,6 +114,27 @@ describe('PdfError', () => {
     expect(pagesError(1).toProblem({ messages: createMessages() }).detail).toContain('1 pages')
   })
 
+  it('keeps a server error’s specific detail and hint for the operator unless verbose', () => {
+    const error = new PdfError('pdf_render_failed', {
+      detail: 'renderer_version',
+      hint: 'renderer_version',
+      params: { name: 'pdfkit', found: '9.9.9', expected: '0.21.0' },
+    })
+    const body = error.toProblem()
+    expect(body.detail).toBe(PDF_MESSAGES['pdf.render_failed.title'])
+    expect(body.hint).toBe(PDF_MESSAGES['pdf.render_failed.hint'])
+    expect(JSON.stringify(body)).not.toContain('pdfkit')
+    expect(error.message).toContain('pdfkit 9.9.9')
+    const verbose = error.toProblem({ verbose: true })
+    expect(verbose.detail).toContain('pdfkit 9.9.9')
+    expect(verbose.hint).toContain('npm ls pdfkit')
+    // 503s and client errors keep their detail: it says what to change.
+    expect(
+      new PdfError('pdf_timeout', { detail: 'timeout', params: { max: 5 } }).toProblem().detail,
+    ).toContain('5 ms')
+    expect(pagesError(2).toProblem().detail).toContain('2 pages')
+  })
+
   it('answers busy with Retry-After, everything with no-store problem+json', async () => {
     const busy = problemResponse(new PdfError('pdf_busy'))
     expect(busy.status).toBe(503)

@@ -30,7 +30,7 @@ import { bytesError, issue, PdfError, pagesError, problemResponse, refused } fro
 import type { PdfFont } from './fonts.ts'
 import { type PdfResponseOptions, pdfResponse } from './http.ts'
 import { narrowLimits, type PdfLimits } from './limits.ts'
-import { type PdfTextSource, pdfText } from './messages.ts'
+import type { PdfTextSource } from './messages.ts'
 import { errorName } from './render/pool.ts'
 import { NAME_PATTERN, type PdfSettings } from './settings.ts'
 import { RenderSlots } from './slots.ts'
@@ -355,16 +355,6 @@ export class PdfService {
    */
   problem(error: PdfError): Response {
     return problemResponse(error, this.#options.texts?.() ?? {})
-  }
-
-  /**
-   * One of the package's texts in the app's catalog and the request's locale.
-   *
-   * @example
-   * pdf().text('pdf.too_large.title')
-   */
-  text(key: string, params: Readonly<Record<string, string | number>> = {}): string {
-    return pdfText(key, params, this.#options.texts?.() ?? {})
   }
 
   /**

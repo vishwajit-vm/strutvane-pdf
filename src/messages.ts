@@ -369,6 +369,12 @@ export const PDF_MESSAGES_EN: MessageCatalog = defineMessages('en', { ...PDF_MES
 export interface PdfTextSource {
   readonly messages?: Messages
   readonly locale?: string
+  /**
+   * Problem bodies only: show a server error's specific detail and hint to the client. Off by
+   * default (they name config paths, disks and renderer versions, which are for the operator;
+   * `error.message` keeps them for the log); the provider turns it on when `app.debug` is true.
+   */
+  readonly verbose?: boolean
 }
 
 /**
