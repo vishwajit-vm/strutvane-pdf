@@ -4,11 +4,13 @@
  */
 import { createElement as h } from 'react'
 import { describe, expect, it } from 'vitest'
+import type { PdfError } from '../src/errors.ts'
 import { DEFAULT_LIMITS } from '../src/limits.ts'
-import { Document, Page, Text, View } from '../src/primitives.ts'
+import { Document, Image, Page, Text, View } from '../src/primitives.ts'
 import { expandDocument, type PdfNode } from '../src/template/expand.ts'
+import { isStyle } from '../src/template/props.ts'
 import { snapshot, UNCOPYABLE } from '../src/template/snapshot.ts'
-import { makeService } from './helpers/fixtures.ts'
+import { makeService, png } from './helpers/fixtures.ts'
 
 describe('snapshot', () => {
   it('copies plain data deeply, keeping functions and bytes as they are', () => {
@@ -49,6 +51,7 @@ describe('snapshot', () => {
     expect(JSON.stringify(snapshot(deep))).not.toContain('1')
     expect(snapshot(throwing)).toBe(UNCOPYABLE)
     expect(snapshot(new Proxy(new Date(), {}))).toBe(UNCOPYABLE)
+    expect(snapshot(new Proxy(new Uint8Array(4), {}))).toBe(UNCOPYABLE)
   })
 })
 
@@ -74,6 +77,44 @@ describe('props are checked as copied', () => {
     expect(reads).toBe(1)
     expect(first(tree).props['style']).toEqual({ color: 'red' })
     expect(structuredClone(tree)).toEqual(tree)
+  })
+
+  it('reports values it could not copy instead of dropping them', () => {
+    const throwing = {
+      get color(): never {
+        throw new Error('trap')
+      },
+    }
+    let caught: unknown
+    try {
+      expandDocument(
+        h(
+          Document,
+          null,
+          h(
+            Page,
+            null,
+            h(View, { style: new Map([['color', 'red']]) as never }),
+            h(View, { bookmark: new Map() as never } as never),
+            h(View, { style: throwing }),
+            h(View, { style: { '@media print': new Map() } as never }),
+            h(Image, { src: new Proxy(png(1, 1), {}) }),
+          ),
+        ),
+        { limits: DEFAULT_LIMITS, schemes: [] },
+      )
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({ code: 'pdf_content_refused' })
+    expect((caught as PdfError).issues.map((item) => item.code)).toEqual([
+      'invalid_prop',
+      'invalid_prop',
+      'invalid_prop',
+      'invalid_prop',
+      'image_format',
+    ])
+    expect(isStyle(UNCOPYABLE)).toBe(false)
   })
 
   it('renders props held in proxies (reactive state) and keeps the pool clean', async () => {

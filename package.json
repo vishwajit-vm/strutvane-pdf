@@ -127,7 +127,10 @@
       "providers": [
         "@strutvane/pdf/provider"
       ]
-    }
+    },
+    "allowConsole": [
+      "src/render/quiet.ts"
+    ]
   },
   "allowScripts": {
     "esbuild@0.18.20": true,

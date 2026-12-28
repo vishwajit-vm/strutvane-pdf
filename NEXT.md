@@ -22,7 +22,8 @@ Branch: `feat/pdf-0.1` (from `origin/main`, which held only README and LICENSE).
   - pool: a failed render settles only after its worker stopped; a clone failure fails closed;
   - more renderer packages pinned and checked (`png-js`, `jay-peg`, `@react-pdf/svg`, `stylesheet`, `textkit`);
   - lone surrogates in download names; queue timeout must outlast the render timeout; font list keys computed once.
-- Tests: 20 files, 276 passing locally *(agent-reported until the coordinator re-runs)*.
+- Third round (re-review lows): the worker silences its own console instead of piped stdio (an idle worker no longer keeps the process alive); values snapshot can't copy are reported (`invalid_prop` / `image_format`); `limits.maxTotalImageDecodedBytes` budgets decoded image bytes, which the heap cap doesn't cover.
+- Tests: 20 files, 279 passing locally *(agent-reported until the coordinator re-runs)*.
 
 ## Next
 - Update RFC-0032 (hub `rfc/pdf`) for the hardening round; gate 3x under the lane lock; re-review; package PR (held until RFC-0032 is accepted).

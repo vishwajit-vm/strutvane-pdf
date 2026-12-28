@@ -7,9 +7,9 @@
  * the clone throw. Copying once and checking the copy means what was checked is exactly what is
  * rendered, and everything that reaches the worker is clonable.
  *
- * The copy keeps functions and byte arrays as they are (the checks refuse functions; image bytes
- * are copied by the image check) and turns anything it can't copy (too deep, too large, exotic,
- * a throwing getter) into {@link UNCOPYABLE}, which no check accepts.
+ * The copy keeps functions and real byte arrays as they are (the checks refuse functions; the
+ * image check makes a private copy of the bytes, once per image) and turns anything it can't copy (too deep, too large, exotic, a
+ * throwing getter) into {@link UNCOPYABLE}, which no check accepts.
  *
  * @module
  */
@@ -43,7 +43,9 @@ export function snapshot(value: unknown, depth = 0): unknown {
 
 function copy(value: unknown, depth: number): unknown {
   if (value === null || typeof value !== 'object') return value
-  if (value instanceof Uint8Array) return value
+  // A real byte array has the internal slot isView checks; a Proxy around one doesn't (and
+  // throws on byteLength), so it can't be used as image bytes.
+  if (value instanceof Uint8Array) return ArrayBuffer.isView(value) ? value : UNCOPYABLE
   if (depth >= MAX_DEPTH) return UNCOPYABLE
   if (value instanceof Date) {
     const time = Date.prototype.getTime.call(value)

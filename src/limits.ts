@@ -4,7 +4,8 @@
  * Elements, text and images are checked *before* layout, so a template can't hand the renderer
  * more work than they allow. Layout itself runs in a worker thread with a heap cap
  * (`maxMemoryMb`) that is terminated at `timeoutMs`, because synchronous layout can't be
- * interrupted any other way. Pages and bytes are checked on the result, and the output is no
+ * interrupted any other way. The heap cap covers JavaScript objects only: decoded image buffers
+ * live outside it, so `maxTotalImageDecodedBytes` budgets them. Pages and bytes are checked on the result, and the output is no
  * longer collected once it passes `maxBytes`.
  *
  * @module
@@ -34,7 +35,16 @@ export interface PdfLimits {
   readonly maxImagePixels: number
   /** Pixels of every image use together (the renderer decodes each use separately). */
   readonly maxTotalImagePixels: number
-  /** Heap of the render worker, in MiB: past it the worker is stopped (`pdf_too_large`). */
+  /**
+   * Decoded image bytes of every use together: a PNG's inflated data (from its header: a 5000 ×
+   * 5000 16-bit RGBA picture is 200 MB, however small its file), a JPEG's file size (embedded
+   * as is). Image buffers live outside the worker's heap cap.
+   */
+  readonly maxTotalImageDecodedBytes: number
+  /**
+   * JavaScript heap of the render worker, in MiB: past it the worker is stopped
+   * (`pdf_too_large`). Decoded images are outside it (`maxTotalImageDecodedBytes`).
+   */
   readonly maxMemoryMb: number
   /** Milliseconds one render may take before the caller gets `pdf_timeout`. */
   readonly timeoutMs: number
@@ -61,6 +71,7 @@ export const DEFAULT_LIMITS: PdfLimits = Object.freeze({
   maxTotalImageBytes: 20 * MIB,
   maxImagePixels: 25_000_000,
   maxTotalImagePixels: 50_000_000,
+  maxTotalImageDecodedBytes: 256 * MIB,
   maxMemoryMb: 512,
   timeoutMs: 30_000,
   maxConcurrent: 2,
@@ -83,6 +94,7 @@ export const MAX_LIMITS: PdfLimits = Object.freeze({
   maxTotalImageBytes: 500 * MIB,
   maxImagePixels: 268_435_456,
   maxTotalImagePixels: 2_000_000_000,
+  maxTotalImageDecodedBytes: 4096 * MIB,
   maxMemoryMb: 8192,
   timeoutMs: 600_000,
   maxConcurrent: 64,

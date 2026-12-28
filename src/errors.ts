@@ -122,6 +122,8 @@ export const ISSUE_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   image_too_large: 'An image may have at most :max bytes.',
   image_too_many_pixels: 'An image may have at most :max pixels.',
   images_too_many_pixels: 'All image uses together may have at most :max pixels.',
+  images_too_much_decoded:
+    'All image uses together may decode to at most :max bytes (a PNG decodes to its full pixel size, whatever its file size).',
   images_too_large: 'All images together may have at most :max bytes.',
   image_not_found: 'This image does not exist.',
   unsafe_link: 'Links must use one of the schemes :schemes, or point to an #anchor.',

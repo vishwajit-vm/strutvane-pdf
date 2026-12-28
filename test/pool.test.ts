@@ -4,6 +4,8 @@
  * exits fail closed, odd replies are not trusted), and the real worker renders, is reused, and
  * keeps the main thread free while it lays out.
  */
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { createElement as h } from 'react'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -210,6 +212,19 @@ describe('the real worker', () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ code: 'pdf_too_large', message: expect.stringContaining('maxPages') })
+  })
+
+  it('lets the process exit while a worker idles, and the worker prints nothing', () => {
+    const script = fileURLToPath(new URL('./helpers/idle-exit.ts', import.meta.url))
+    const started = performance.now()
+    const result = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 45_000 })
+    expect(result.status).toBe(0)
+    // The pool keeps idle workers for 60 s there; exiting well before proves they are unreferenced.
+    expect(performance.now() - started).toBeLessThan(45_000)
+    expect(result.stdout).toBe('')
+    expect(result.stderr.replace(/^\(node:\d+\) ExperimentalWarning.*\n?/gm, '')).not.toMatch(
+      /warn|error|jpeg|image/i,
+    )
   })
 
   it('times out a slow layout for real, and the main thread stays free meanwhile', async () => {

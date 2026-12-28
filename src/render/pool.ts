@@ -5,8 +5,9 @@
  * slowly (thousands of lines, a page flood, huge pictures) blocks every request of the process,
  * and no timer can fire until it ends. In a worker it blocks only that worker, and at the
  * deadline the pool **terminates** it: the timeout is real, and the heap cap
- * (`limits.maxMemoryMb`, through `resourceLimits`) stops a document that would eat the
- * process's memory.
+ * (`limits.maxMemoryMb`, through `resourceLimits`) stops a document whose layout would eat the
+ * JavaScript heap. Decoded image buffers live outside that heap; the image limits bound them
+ * (`maxTotalImageDecodedBytes` above all).
  *
  * Workers are reused (starting one loads the renderer, which takes a while) and kept idle for a
  * short time, unreferenced so they never keep the process alive. A worker that timed out, was
@@ -204,12 +205,9 @@ export class RenderPool {
         maxOldGenerationSizeMb: memoryMb,
         maxYoungGenerationSizeMb: Math.min(64, Math.max(8, Math.floor(memoryMb / 8))),
       },
-      // react-pdf prints warnings with console.*: swallow them (they never reach app output).
-      stdout: true,
-      stderr: true,
+      // No piped stdio: it would keep the process alive while the worker idles. The worker
+      // silences its own console (render/quiet.ts).
     })
-    worker.stdout.resume()
-    worker.stderr.resume()
     const slot: Slot = { worker, memoryMb, fontsKey: undefined, timer: undefined }
     // An idle worker that dies must not crash the process (an 'error' event with no listener
     // throws) and must leave the idle list; a busy one is handled by run().

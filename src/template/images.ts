@@ -21,12 +21,17 @@ import { inflateSync } from 'node:zlib'
  * What the header says about an image.
  *
  * @example
- * sniffImage(bytes) // { format: 'png', width: 120, height: 40 }
+ * sniffImage(bytes) // { format: 'png', width: 120, height: 40, decodedBytes: 14_440 }
  */
 export interface ImageInfo {
   readonly format: 'png' | 'jpg'
   readonly width: number
   readonly height: number
+  /**
+   * Bytes the renderer holds once it decodes the image: a PNG's inflated data (from its
+   * header), a JPEG's own size (embedded as is, never decoded).
+   */
+  readonly decodedBytes: number
 }
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
@@ -46,7 +51,9 @@ export function sniffImage(bytes: Uint8Array): ImageInfo | undefined {
 
 function png(bytes: Uint8Array): ImageInfo | undefined {
   const info = inspectPng(bytes)
-  return info === undefined ? undefined : { format: 'png', width: info.width, height: info.height }
+  return info === undefined
+    ? undefined
+    : { format: 'png', width: info.width, height: info.height, decodedBytes: info.inflatedSize }
 }
 
 /**
@@ -222,7 +229,7 @@ function jpeg(bytes: Uint8Array): ImageInfo | undefined {
       const height = ((bytes[offset + 5] ?? 0) << 8) | (bytes[offset + 6] ?? 0)
       const width = ((bytes[offset + 7] ?? 0) << 8) | (bytes[offset + 8] ?? 0)
       if (width === 0 || height === 0) return undefined
-      return { format: 'jpg', width, height }
+      return { format: 'jpg', width, height, decodedBytes: bytes.byteLength }
     }
     offset += 2 + length
   }

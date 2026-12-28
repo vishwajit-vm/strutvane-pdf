@@ -24,16 +24,30 @@ const idat = (bytes: number) => chunk('IDAT', deflateSync(Buffer.alloc(bytes)))
 
 describe('sniffImage', () => {
   it('reads PNG and JPEG sizes', () => {
-    expect(sniffImage(png(3, 5))).toEqual({ format: 'png', width: 3, height: 5 })
-    expect(sniffImage(jpegHeader(640, 480))).toEqual({ format: 'jpg', width: 640, height: 480 })
-    expect(sniffImage(jpegHeader(10, 20, 0xc2))).toEqual({ format: 'jpg', width: 10, height: 20 })
+    expect(sniffImage(png(3, 5))).toMatchObject({
+      format: 'png',
+      width: 3,
+      height: 5,
+      decodedBytes: 5 * 10,
+    })
+    expect(sniffImage(jpegHeader(640, 480))?.decodedBytes).toBe(jpegHeader(640, 480).length)
+    expect(sniffImage(jpegHeader(640, 480))).toMatchObject({
+      format: 'jpg',
+      width: 640,
+      height: 480,
+    })
+    expect(sniffImage(jpegHeader(10, 20, 0xc2))).toMatchObject({
+      format: 'jpg',
+      width: 10,
+      height: 20,
+    })
   })
 
   it('reads a PNG inside a larger buffer (byteOffset)', () => {
     const bytes = png(7, 9)
     const padded = new Uint8Array(bytes.length + 10)
     padded.set(bytes, 10)
-    expect(sniffImage(padded.subarray(10))).toEqual({ format: 'png', width: 7, height: 9 })
+    expect(sniffImage(padded.subarray(10))).toMatchObject({ format: 'png', width: 7, height: 9 })
   })
 
   it('refuses other formats and broken headers', () => {
@@ -57,9 +71,9 @@ describe('sniffImage', () => {
   it('walks JPEG markers: fill bytes, RST/TEM, DHT is not a frame, SOS/EOI stop', () => {
     const frame = jpegHeader(30, 40).subarray(20)
     const filled = new Uint8Array([0xff, 0xd8, 0xff, 0xff, 0xff, 0x01, 0xff, 0xd0, ...frame])
-    expect(sniffImage(filled)).toEqual({ format: 'jpg', width: 30, height: 40 })
+    expect(sniffImage(filled)).toMatchObject({ format: 'jpg', width: 30, height: 40 })
     const dht = new Uint8Array([0xff, 0xd8, 0xff, 0xc4, 0x00, 0x04, 0, 0, ...frame])
-    expect(sniffImage(dht)).toEqual({ format: 'jpg', width: 30, height: 40 })
+    expect(sniffImage(dht)).toMatchObject({ format: 'jpg', width: 30, height: 40 })
     expect(sniffImage(new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2, ...frame]))).toBeUndefined()
     expect(sniffImage(new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 0, 0]))).toBeUndefined()
     expect(sniffImage(new Uint8Array([0xff, 0xd8, 0x00, 0xc0, 0, 0]))).toBeUndefined()

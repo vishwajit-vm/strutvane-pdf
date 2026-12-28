@@ -19,6 +19,7 @@
 import type { ValidationIssue } from '@strutvane/framework/contracts'
 import { issue } from '../errors.ts'
 import { isSafeLink } from './links.ts'
+import { UNCOPYABLE } from './snapshot.ts'
 
 /** A check of one prop value: `true` when the value is acceptable. */
 type Check = (value: unknown) => boolean
@@ -109,8 +110,9 @@ export function isStyle(value: unknown, depth = 0): boolean {
   )
 }
 
+/** A plain object (never the marker for a value that could not be copied). */
 function isPlain(value: unknown): value is Readonly<Record<string, unknown>> {
-  if (typeof value !== 'object' || value === null) return false
+  if (typeof value !== 'object' || value === null || value === UNCOPYABLE) return false
   const proto: unknown = Object.getPrototypeOf(value)
   return proto === Object.prototype || proto === null
 }

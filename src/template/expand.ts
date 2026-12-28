@@ -31,7 +31,7 @@ import type { PdfLimits } from '../limits.ts'
 import { IMAGE_PRIMITIVES, PRIMITIVES, TEXT_PARENTS } from '../primitives.ts'
 import { decodeDataImage, sniffImage } from './images.ts'
 import { checkProps, UNSUPPORTED } from './props.ts'
-import { snapshot } from './snapshot.ts'
+import { snapshot, UNCOPYABLE } from './snapshot.ts'
 
 /** How deep elements may nest (components included) before the template counts as too large. */
 export const MAX_DEPTH = 256
@@ -72,6 +72,8 @@ export interface ExpandStats {
   readonly textLength: number
   readonly imageBytes: number
   readonly imagePixels: number
+  /** Decoded image bytes of every use together (see `limits.maxTotalImageDecodedBytes`). */
+  readonly imageDecodedBytes: number
 }
 
 /**
@@ -101,10 +103,11 @@ interface ElementLike {
 }
 
 /** Mutable counters of one expansion. */
-/** One distinct image, checked: its bytes (a private copy) and pixel count. */
+/** One distinct image, checked: its bytes (a private copy), pixel count and decoded size. */
 interface CheckedImage {
   readonly bytes: Uint8Array
   readonly pixels: number
+  readonly decodedBytes: number
 }
 
 interface State {
@@ -113,6 +116,7 @@ interface State {
   textLength: number
   imageBytes: number
   imagePixels: number
+  imageDecodedBytes: number
   /** One copy per image the app passed, so a logo used on every page crosses once. */
   readonly images: Map<unknown, CheckedImage>
   readonly issues: ValidationIssue[]
@@ -141,6 +145,7 @@ export function expandDocument(root: ReactNode, options: ExpandOptions): Expande
     textLength: 0,
     imageBytes: 0,
     imagePixels: 0,
+    imageDecodedBytes: 0,
     images: new Map(),
     issues: [],
   }
@@ -162,6 +167,7 @@ export function expandDocument(root: ReactNode, options: ExpandOptions): Expande
       textLength: state.textLength,
       imageBytes: state.imageBytes,
       imagePixels: state.imagePixels,
+      imageDecodedBytes: state.imageDecodedBytes,
     },
   }
 }
@@ -315,6 +321,13 @@ function checkImage(next: Record<string, unknown>, path: readonly string[], stat
     state.issues.push(issue(path, 'images_too_many_pixels', { max: limits.maxTotalImagePixels }))
     return
   }
+  state.imageDecodedBytes += checked.decodedBytes
+  if (state.imageDecodedBytes > limits.maxTotalImageDecodedBytes) {
+    state.issues.push(
+      issue(path, 'images_too_much_decoded', { max: limits.maxTotalImageDecodedBytes }),
+    )
+    return
+  }
   next['src'] = checked.bytes
 }
 
@@ -339,6 +352,10 @@ function readImage(raw: unknown, path: readonly string[], state: State): Checked
       return undefined
     }
     bytes = decoded.bytes
+  } else if (raw === UNCOPYABLE) {
+    // A Proxy around bytes, or another value that could not be copied as data.
+    state.issues.push(issue(path, 'image_format'))
+    return undefined
   } else {
     // URLs, paths, file: URLs, { uri } objects, functions, promises: anything react-pdf would
     // fetch, read or call.
@@ -361,7 +378,7 @@ function readImage(raw: unknown, path: readonly string[], state: State): Checked
     return undefined
   }
   // A copy: the app may reuse or change its buffer while the render runs.
-  return { bytes: new Uint8Array(bytes), pixels }
+  return { bytes: new Uint8Array(bytes), pixels, decodedBytes: info.decodedBytes }
 }
 
 function isElement(value: unknown): value is ElementLike {

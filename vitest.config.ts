@@ -12,10 +12,15 @@ export default mergeConfig(
       testTimeout: 60_000,
       hookTimeout: 60_000,
       coverage: {
-        // The worker's entry runs in a worker thread, which V8 coverage of the test thread can't
+        // The worker's entry (and the console silencer it imports) runs in a worker thread, which V8 coverage of the test thread can't
         // see; it is plumbing only (render/tree.ts does the work, tested in-thread) and its
         // paths are exercised by test/pool.test.ts through real workers.
-        exclude: ['src/**/*.test.ts', 'src/**/index.ts', 'src/render/worker.ts'],
+        exclude: [
+          'src/**/*.test.ts',
+          'src/**/index.ts',
+          'src/render/worker.ts',
+          'src/render/quiet.ts',
+        ],
       },
     },
   }),

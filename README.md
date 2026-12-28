@@ -110,7 +110,8 @@ Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems)
 | `limits.maxTotalImageBytes` | 20 MiB (max 500 MiB) | |
 | `limits.maxImagePixels` | 25,000,000 | width × height from the header |
 | `limits.maxTotalImagePixels` | 50,000,000 (max 2,000,000,000) | summed over every use of every image |
-| `limits.maxMemoryMb` | 512 (64–8,192) | JavaScript heap of the render worker (image buffers live outside it; the image limits bound those) |
+| `limits.maxTotalImageDecodedBytes` | 256 MiB (max 4 GiB) | decoded image bytes over every use: a PNG counts its full pixel size, whatever its file size |
+| `limits.maxMemoryMb` | 512 (64–8,192) | JavaScript heap of the render worker; decoded images are outside it (the row above bounds them) |
 | `limits.timeoutMs` | 30,000 (max 600,000) | the worker is stopped at the deadline |
 | `limits.maxConcurrent` | 2 (max 64) | renders at once in this process |
 | `limits.maxQueued` | 20 (max 10,000) | renders waiting; more get `pdf_busy` |
@@ -121,7 +122,7 @@ Helvetica, Times and Courier need no setup.
 ## Known limits of 0.1
 
 - The first render in a process starts a worker, which loads the renderer (about a second on a quiet machine). Workers are reused and stop after 30 s idle.
-- A JPEG whose header passes the checks but whose data is corrupt is dropped by react-pdf (with a warning the worker swallows) instead of failing the render.
+- A JPEG whose header passes the checks but whose data is corrupt is dropped by react-pdf instead of failing the render (the worker's console is silenced, so its warning goes nowhere).
 - `@react-pdf/*` and `pdfkit` are pinned exactly; the worker refuses to render with any other version (`pdf_render_failed` names it), because the checks were written against these.
 
 ## Development

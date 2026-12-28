@@ -3,6 +3,8 @@
  * unsupported React features are refused with a hint; budgets hold; every content check reports
  * all its issues at once.
  */
+
+import { deflateSync } from 'node:zlib'
 import {
   Component,
   createContext,
@@ -21,7 +23,15 @@ import { PageNumber } from '../src/page-number.ts'
 import { Document, Image, Link, Page, Svg, Text, View } from '../src/primitives.ts'
 import { LINK_SCHEMES } from '../src/settings.ts'
 import { expandDocument, MAX_DEPTH, type PdfNode } from '../src/template/expand.ts'
-import { dataUri, jpegHeader, onePage, png } from './helpers/fixtures.ts'
+import {
+  chunk,
+  dataUri,
+  ihdr,
+  jpegHeader,
+  onePage,
+  PNG_SIGNATURE,
+  png,
+} from './helpers/fixtures.ts'
 
 /** A script URL, kept in one place: every use is a refusal test. */
 const SCRIPT_URL = ['javascript', 'alert(1)'].join(':')
@@ -335,6 +345,23 @@ describe('content checks', () => {
       { maxTotalImagePixels: 450 },
     )
     expect(reused.issues.map((i) => i.code)).toEqual(['images_too_many_pixels'])
+  })
+
+  it('budgets decoded image bytes over every use (outside the worker heap cap)', () => {
+    // 1000 × 1000 16-bit RGBA: 8 MB decoded, a few kilobytes on file.
+    const big = Buffer.concat([
+      PNG_SIGNATURE,
+      chunk('IHDR', ihdr(1000, 1000, { depth: 16, colourType: 6 })),
+      chunk('IDAT', deflateSync(Buffer.alloc(1000 * (1 + 8000)))),
+      chunk('IEND', new Uint8Array()),
+    ])
+    expect(big.length).toBeLessThan(100_000)
+    const one = expand(onePage(h(Image, { src: big })), { maxTotalImageDecodedBytes: 10_000_000 })
+    expect(one.stats.imageDecodedBytes).toBe(1000 * 8001)
+    const error = failure(onePage(h(Image, { src: big }), h(Image, { src: big })), {
+      maxTotalImageDecodedBytes: 10_000_000,
+    })
+    expect(error.issues.map((i) => i.code)).toEqual(['images_too_much_decoded'])
   })
 
   it('checks page sizes', () => {

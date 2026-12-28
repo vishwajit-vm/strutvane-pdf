@@ -116,7 +116,8 @@ describe('no fetching, no file reads', () => {
       'remote_image',
       'remote_image',
       'remote_image',
-      'remote_image',
+      // A promise can't be copied as data: refused as not an image at all.
+      'image_format',
       'remote_image',
       'remote_image',
       'remote_image',
