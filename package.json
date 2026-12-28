@@ -1,0 +1,143 @@
+{
+  "name": "@strutvane/pdf",
+  "version": "0.0.0",
+  "description": "PDFs (invoices, reports) from React templates for Strutvane apps: pure-JS rendering with no headless browser, remote fetching blocked, size and page limits, storage and queue helpers and a safe download response.",
+  "keywords": [
+    "strutvane",
+    "pdf",
+    "react-pdf",
+    "invoice",
+    "report",
+    "laravel-dompdf"
+  ],
+  "homepage": "https://github.com/vishwajit-vm/strutvane-pdf#readme",
+  "bugs": {
+    "url": "https://github.com/vishwajit-vm/strutvane-pdf/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vishwajit-vm/strutvane-pdf.git"
+  },
+  "license": "MIT",
+  "author": "Vishwajit Mall",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./provider": {
+      "types": "./dist/provider.d.mts",
+      "default": "./dist/provider.mjs"
+    },
+    "./installer": {
+      "types": "./dist/installer.d.mts",
+      "default": "./dist/installer.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.3"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=11.19.0",
+      "onFail": "error"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "build": "tsdown",
+    "ci": "biome check . && tsc --noEmit && vitest run --coverage && tsdown",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "changeset publish",
+    "test:perf": "vitest run --config vitest.perf.config.ts"
+  },
+  "dependencies": {
+    "@react-pdf/fns": "3.1.3",
+    "@react-pdf/font": "4.2.0",
+    "@react-pdf/image": "3.1.3",
+    "@react-pdf/layout": "5.2.2",
+    "@react-pdf/primitives": "4.4.0",
+    "@react-pdf/reconciler": "2.0.0",
+    "@react-pdf/render": "4.7.2",
+    "@react-pdf/renderer": "4.9.2",
+    "@react-pdf/stylesheet": "6.3.4",
+    "@react-pdf/svg": "1.1.1",
+    "@react-pdf/textkit": "7.1.0",
+    "jay-peg": "1.1.2",
+    "pdfkit": "0.21.0",
+    "png-js": "3.2.0"
+  },
+  "peerDependencies": {
+    "@strutvane/framework": "^0.5.8",
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.7",
+    "@changesets/cli": "3.0.3",
+    "@strutvane/framework": "0.5.8",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.4",
+    "@vitest/coverage-v8": "5.1.0",
+    "fast-check": "4.10.2",
+    "react": "19.3.1",
+    "tsdown": "0.23.7",
+    "typescript": "6.0.3",
+    "vitest": "5.1.0"
+  },
+  "strutvane": {
+    "manifestVersion": 1,
+    "id": "pdf",
+    "displayName": "PDF",
+    "description": "PDFs such as invoices and reports from React templates, with no headless browser",
+    "category": "documents",
+    "tags": [
+      "pdf",
+      "invoices",
+      "reports"
+    ],
+    "kind": "package",
+    "docs": "https://github.com/vishwajit-vm/strutvane-pdf#readme",
+    "framework": "^0.5.8",
+    "compat": "^0.5.8",
+    "installer": "./dist/installer.mjs",
+    "installs": {
+      "config": [
+        "config/pdf.ts"
+      ],
+      "env": [],
+      "migrations": [],
+      "routes": [],
+      "providers": [
+        "@strutvane/pdf/provider"
+      ]
+    },
+    "allowConsole": [
+      "src/render/quiet.ts"
+    ]
+  },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": false
+  }
+}
