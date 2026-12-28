@@ -243,13 +243,15 @@ function primitive(
     if (key === 'children' || key === 'key' || key === 'ref') continue
     next[key] = value
   }
-  if (IMAGE_PRIMITIVES.has(type)) checkImage(next, path, state)
-  else
-    for (const key of ['src', 'href'] as const)
-      if (key in next && !isSafeLink(next[key], state.options.schemes)) {
-        state.issues.push(issue(trim(path), 'unsafe_link', { schemes: schemesText(state) }))
-        delete next[key]
-      }
+  // On an image, src/source is the picture; anywhere else react-pdf reads src (and href on any
+  // element) as a link target.
+  const image = IMAGE_PRIMITIVES.has(type)
+  if (image) checkImage(next, path, state)
+  for (const key of image ? (['href'] as const) : (['src', 'href'] as const))
+    if (key in next && !isSafeLink(next[key], state.options.schemes)) {
+      state.issues.push(issue(trim(path), 'unsafe_link', { schemes: schemesText(state) }))
+      delete next[key]
+    }
   if ('srcSet' in next || 'sizes' in next) {
     state.issues.push(issue(trim(path), 'remote_image'))
     delete next['srcSet']

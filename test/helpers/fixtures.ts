@@ -11,7 +11,7 @@ import type { LogFields, Logger, LogLevel } from '@strutvane/framework/contracts
 import { createElement as h, type ReactNode } from 'react'
 import { afterEach } from 'vitest'
 import { Document, Page, Text } from '../../src/primitives.ts'
-import { type PdfServiceOptions, PdfService, type QueueAccess } from '../../src/service.ts'
+import { PdfService, type PdfServiceOptions, type QueueAccess } from '../../src/service.ts'
 import { resolveSettings } from '../../src/settings.ts'
 
 /** A logger that keeps every entry. */
@@ -40,6 +40,9 @@ export class MemoryLogger implements Logger {
   }
   isLevelEnabled(): boolean {
     return true
+  }
+  flush(): Promise<void> {
+    return Promise.resolve()
   }
 }
 
@@ -110,7 +113,7 @@ function chunk(type: string, data: Uint8Array): Buffer {
  * @example
  * png(2, 2)
  */
-export function png(width = 2, height = 2, declared?: { width: number; height: number }): Uint8Array {
+export function png(width = 2, height = 2, declared?: { width: number; height: number }): Buffer {
   const ihdr = Buffer.alloc(13)
   ihdr.writeUInt32BE(declared?.width ?? width, 0)
   ihdr.writeUInt32BE(declared?.height ?? height, 4)
@@ -118,14 +121,12 @@ export function png(width = 2, height = 2, declared?: { width: number; height: n
   ihdr[9] = 2
   const raw = Buffer.alloc((width * 3 + 1) * height, 0x80)
   for (let y = 0; y < height; y += 1) raw[y * (width * 3 + 1)] = 0
-  return new Uint8Array(
-    Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      chunk('IHDR', ihdr),
-      chunk('IDAT', deflateSync(raw)),
-      chunk('IEND', new Uint8Array()),
-    ]),
-  )
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', new Uint8Array()),
+  ])
 }
 
 /**
@@ -135,7 +136,7 @@ export function png(width = 2, height = 2, declared?: { width: number; height: n
  * @example
  * jpegHeader(640, 480)
  */
-export function jpegHeader(width: number, height: number, sof = 0xc0): Uint8Array {
+export function jpegHeader(width: number, height: number, sof = 0xc0): Buffer {
   const app0 = [0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 1, 1, 0, 0, 1, 0, 1, 0, 0]
   const frame = [
     0xff,
@@ -152,7 +153,7 @@ export function jpegHeader(width: number, height: number, sof = 0xc0): Uint8Arra
     0x11,
     0,
   ]
-  return new Uint8Array([0xff, 0xd8, ...app0, ...frame, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9])
+  return Buffer.from([0xff, 0xd8, ...app0, ...frame, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9])
 }
 
 /** A data: URI for bytes. */

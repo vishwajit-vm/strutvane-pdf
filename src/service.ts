@@ -349,7 +349,7 @@ export class PdfService {
    * @example
    * const logo = await pdf().image('branding/logo.png')
    */
-  async image(key: string, options: { readonly disk?: string } = {}): Promise<Uint8Array> {
+  async image(key: string, options: { readonly disk?: string } = {}): Promise<Buffer> {
     const disk = this.#disk(options.disk)
     checkKey(key)
     const { limits } = this.#options.settings
@@ -454,7 +454,7 @@ export class PdfService {
       throw new PdfError('pdf_unknown_template', {
         message: `No PDF template is registered as "${job.template.slice(0, 64)}" on this worker.`,
       })
-    const images: Record<string, Uint8Array> = {}
+    const images: Record<string, Buffer> = {}
     for (const [imageName, key] of Object.entries(job.images))
       images[imageName] = await this.image(key, job.disk === null ? {} : { disk: job.disk })
     const props = (
@@ -585,7 +585,7 @@ function startsWithPdf(bytes: Uint8Array): boolean {
 async function readCapped(
   stream: ReadableStream<Uint8Array>,
   max: number,
-): Promise<Uint8Array | undefined> {
+): Promise<Buffer | undefined> {
   const reader = stream.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -603,5 +603,5 @@ async function readCapped(
   } finally {
     reader.releaseLock()
   }
-  return new Uint8Array(Buffer.concat(chunks, size))
+  return Buffer.concat(chunks, size)
 }

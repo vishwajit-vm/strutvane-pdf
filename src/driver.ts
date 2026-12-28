@@ -11,6 +11,7 @@
 import { pdf as reactPdf } from '@react-pdf/renderer'
 import { cloneElement, type ReactElement } from 'react'
 import { PdfError } from './errors.ts'
+import { assertNoFetchingFonts } from './fonts.ts'
 import type { PdfLimits } from './limits.ts'
 
 /**
@@ -70,6 +71,8 @@ export function reactPdfDriver(): PdfDriver {
     name: 'react-pdf',
     async render(document, { limits, signal }) {
       signal.throwIfAborted()
+      // react-pdf's font store is global: fail closed if anything in it would fetch or read.
+      assertNoFetchingFonts()
       let pages: number | undefined
       const reported = cloneElement(document as ReactElement<Record<string, unknown>>, {
         onRender: (report: LayoutReport) => {
