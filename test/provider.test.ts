@@ -6,7 +6,13 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Application, defineConfig, StorageManagerToken } from '@strutvane/framework'
+import {
+  type AnyProvider,
+  Application,
+  defineConfig,
+  ServiceProvider,
+  StorageManagerToken,
+} from '@strutvane/framework'
 import {
   defineMessages,
   ErrorRegistryToken,
@@ -34,6 +40,7 @@ async function boot(
   pdfConfig?: unknown,
   files: Record<string, string | Uint8Array> = {},
   more: Record<string, Record<string, unknown>> = {},
+  appProviders: readonly AnyProvider[] = [],
 ) {
   const basePath = tempDir('pdf-app-')
   for (const [path, content] of Object.entries(files)) {
@@ -59,7 +66,7 @@ async function boot(
         Object.entries(more).map(([name, value]) => [name, defineConfig(() => value)]),
       ),
     })
-    .withProviders([PdfServiceProvider])
+    .withProviders([...appProviders, PdfServiceProvider])
     .create()
   const logger = new MemoryLogger()
   app.container.value(LoggerToken, logger)
@@ -134,19 +141,30 @@ describe('PdfServiceProvider', () => {
     }
   })
 
-  it('registers the pdf.* catalog; pdf().problem() renders in the request locale', async () => {
-    const { app } = await boot()
-    const messages = app.make(MessagesToken)
+  it("registers the pdf.* catalog; an app provider's boot() rewords it; problem() follows the locale", async () => {
+    const plain = await boot()
+    const messages = plain.app.make(MessagesToken)
     expect(messages.format('pdf.too_large.title')).toBe(PDF_MESSAGES['pdf.too_large.title'])
     expect(messages.format('pdf.detail.pages', { max: 2 })).toBe(
       'The document has more than 2 pages (limits.maxPages).',
     )
-    app.addMessages(
-      defineMessages('pt', {
-        'pdf.too_large.title': 'O documento é grande demais',
-        'pdf.detail.pages': 'O documento tem mais de {max} páginas.',
-      }),
-    )
+
+    // The way src/messages.ts documents (#9): the app's own provider adds its catalogs in
+    // boot(). It is listed BEFORE the package's provider on purpose: every register() runs
+    // before any boot(), so the app's English text still replaces the package's for the same
+    // key, and keys the app leaves alone keep the package's text.
+    class AppMessagesProvider extends ServiceProvider {
+      override boot(app: Application): void {
+        app.addMessages(
+          defineMessages('en', { 'pdf.too_large.title': 'This PDF is too big' }),
+          defineMessages('pt', {
+            'pdf.too_large.title': 'O documento é grande demais',
+            'pdf.detail.pages': 'O documento tem mais de {max} páginas.',
+          }),
+        )
+      }
+    }
+    const { app } = await boot(undefined, {}, {}, [AppMessagesProvider])
     const body = async (locale: string) =>
       (await runWithContext({ locale }, () =>
         app.run(() => pdf().problem(pagesError(2))),
@@ -158,7 +176,10 @@ describe('PdfServiceProvider', () => {
       title: 'O documento é grande demais',
       detail: 'O documento tem mais de 2 páginas.',
     })
-    expect((await body('en')).title).toBe(PDF_MESSAGES['pdf.too_large.title'])
+    expect(await body('en')).toMatchObject({
+      title: 'This PDF is too big',
+      detail: 'The document has more than 2 pages (limits.maxPages).',
+    })
   })
 
   it('warns at boot when the disk PDFs are stored on is public', async () => {
