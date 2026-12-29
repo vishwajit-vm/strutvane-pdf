@@ -2,7 +2,7 @@
  * Link checks: the scheme allow-list, anchors, credentials in URLs, control-character tricks
  * (fuzzed: nothing outside the allow-list passes).
  */
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { isSafeLink, MAX_LINK_LENGTH } from '../src/template/links.ts'
 
@@ -57,8 +57,8 @@ describe('isSafeLink', () => {
     expect(isSafeLink('https://example.com', [])).toBe(false)
   })
 
-  it('passes nothing whose scheme is not allowed (fuzzed)', () => {
-    fc.assert(
+  it('passes nothing whose scheme is not allowed (fuzzed)', async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 60 }), fc.string({ maxLength: 60 }), (scheme, rest) => {
         const link = `${scheme}:${rest}`
         if (isSafeLink(link, ['https'])) expect(link.toLowerCase().startsWith('https:')).toBe(true)
