@@ -1,5 +1,9 @@
 # strutvane-pdf
 
+[![npm](https://img.shields.io/npm/v/@strutvane/pdf)](https://www.npmjs.com/package/@strutvane/pdf)
+
+**npm:** [`@strutvane/pdf`](https://www.npmjs.com/package/@strutvane/pdf) · **Changelog:** [CHANGELOG.md](CHANGELOG.md) · **Docs:** [strutvane-docs.vercel.app](https://strutvane-docs.vercel.app/)
+
 > **Status: 0.1 in development** (branch `feat/pdf-0.1`, not on npm yet). Design: hub [RFC-0032](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0032-pdf.md) (accepted, hub#94).
 
 **PDFs** (invoices, reports) from React templates for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps, in the spirit of barryvdh/laravel-dompdf, without a headless browser.
