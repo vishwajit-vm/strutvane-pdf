@@ -2,7 +2,7 @@
  * The download helper: headers, and the file name in Content-Disposition (fuzzed: never a control
  * character, a quote or a non-ASCII byte in the header; the UTF-8 name round-trips).
  */
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { PdfDocument } from '../src/document.ts'
 import { contentDisposition, pdfResponse } from '../src/http.ts'
@@ -68,8 +68,8 @@ describe('contentDisposition', () => {
     )
   })
 
-  it('never breaks the header (fuzzed)', () => {
-    fc.assert(
+  it('never breaks the header (fuzzed)', async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: 'binary', maxLength: 300 }), fc.boolean(), (name, inline) => {
         const value = contentDisposition(name, inline)
         expect(value).toMatch(/^[\x20-\x7e]+$/)

@@ -4,7 +4,7 @@
  */
 
 import { deflateSync } from 'node:zlib'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { decodeDataImage, inspectPng, pngDataFits, sniffImage } from '../src/template/images.ts'
 import {
@@ -85,9 +85,9 @@ describe('sniffImage', () => {
     expect(sniffImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 2]))).toBeUndefined()
   })
 
-  it('never throws and only reports positive sizes (fuzzed)', () => {
+  it('never throws and only reports positive sizes (fuzzed)', async () => {
     const prefixes = [new Uint8Array(), new Uint8Array([0xff, 0xd8]), png(1, 1).subarray(0, 16)]
-    fc.assert(
+    await fc.assert(
       fc.property(fc.constantFrom(...prefixes), fc.uint8Array({ maxLength: 200 }), (head, tail) => {
         const bytes = new Uint8Array([...head, ...tail])
         const info = sniffImage(bytes)
@@ -180,8 +180,8 @@ describe('pngDataFits', () => {
     expect(pngDataFits(twoHeaders(100, 100))).toBe(false)
   })
 
-  it('never throws (fuzzed)', () => {
-    fc.assert(
+  it('never throws (fuzzed)', async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 120 }), (tail) => {
         const bytes = pngOf(chunk('IHDR', ihdr(2, 2)), chunk('IDAT', tail), IEND)
         expect(typeof pngDataFits(bytes)).toBe('boolean')
@@ -225,8 +225,8 @@ describe('decodeDataImage', () => {
     expect(decodeDataImage(dataUri(bytes), 11)).toEqual({ ok: false, reason: 'too_large' })
   })
 
-  it('never throws (fuzzed)', () => {
-    fc.assert(
+  it('never throws (fuzzed)', async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 120 }), (text) => {
         const result = decodeDataImage(`data:image/png;base64,${text}`, 1000)
         if (result.ok) expect(result.bytes.length).toBeLessThanOrEqual(1000)
