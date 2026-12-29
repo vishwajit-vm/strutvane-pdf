@@ -96,9 +96,21 @@ pdf().template('invoice', InvoicePdf)
 await pdf().queue('invoice', props, { key: 'invoices/inv-0042.pdf', images: { logo: 'branding/logo.png' } })
 ```
 
-Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems): `pdf_content_refused` 422, `pdf_too_large` 413, `pdf_timeout` and `pdf_busy` 503 (with `Retry-After`), `pdf_template_invalid`, `pdf_template_failed`, `pdf_render_failed`, `pdf_invalid_target` 500. `pdf().problem(error)` answers with one in the request's locale; for every PDF error at once, add `exceptions.render(PdfError, (error) => pdf().problem(error))` in `bootstrap/app.ts`.
+Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems): `pdf_content_refused` 422, `pdf_too_large` 413, `pdf_timeout` and `pdf_busy` 503 (with `Retry-After`), `pdf_template_invalid`, `pdf_template_failed`, `pdf_render_failed`, `pdf_invalid_target`, `pdf_unknown_template`, `pdf_queue_unavailable`, `pdf_invalid_config`, `pdf_not_installed` 500. `pdf().problem(error)` answers with one in the request's locale; for every PDF error at once, add `exceptions.render(PdfError, (error) => pdf().problem(error))` in `bootstrap/app.ts`.
 
-**Messages.** Every title, detail, hint and issue message is a `pdf.*` key of the package's message catalog (ICU placeholders such as `{max}`), registered by the provider. Reword any of them, in any locale, in the app's own `lang/<locale>/` files: for example `'pdf.too_large.title': 'This document is too big'` or `'pdf.issue.image_too_large': 'Images may be {max} bytes at most.'`. `error.message` and `error.hint` stay English, for logs. A server error (500) answers with its code's title and hint only; its specific detail (config paths, disks, renderer versions) is for the operator and shows in the response only when `app.debug` is on. When a render fails in the renderer (`pdf_render_failed`), the app log (module `pdf`) names the renderer's error type, never its message.
+**Messages.** Every title, detail, hint and issue message is a `pdf.*` key of the package's message catalog (ICU placeholders such as `{max}`), registered by the provider with `app.addMessages()`. The package ships English only. To translate or reword a key, add your own catalog with `app.addMessages()` from one of your app's providers. Do it in `boot()`: every provider's `register()` has run by then, and when two catalogs define the same key and locale, the one registered later wins.
+
+```ts
+import { defineMessages } from '@strutvane/framework/core'
+
+// app/providers/app.provider.ts, in boot(app)
+app.addMessages(
+  defineMessages('en', { 'pdf.too_large.title': 'This document is too big' }),
+  defineMessages('de', { 'pdf.issue.image_too_large': 'Ein Bild darf höchstens {max} Bytes groß sein.' }),
+)
+```
+
+The framework doesn't load a `lang/<locale>/` folder by itself yet (see the framework's Localization docs). `error.message` and `error.hint` stay English, for logs. A server error (500) answers with its code's title and hint only; its specific detail (config paths, disks, renderer versions) is for the operator and shows in the response only when `app.debug` is on. When a render fails in the renderer (`pdf_render_failed`), the app log (module `pdf`) names the renderer's error type, never its message.
 
 ## Config (`config/pdf.ts`)
 
@@ -114,7 +126,7 @@ Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems)
 | `limits.maxTextLength` | 2,000,000 (max 50,000,000) | characters |
 | `limits.maxImageBytes` | 5 MiB (max 100 MiB) | per image |
 | `limits.maxTotalImageBytes` | 20 MiB (max 500 MiB) | |
-| `limits.maxImagePixels` | 25,000,000 | width × height from the header |
+| `limits.maxImagePixels` | 25,000,000 (max 268,435,456) | width × height from the header |
 | `limits.maxTotalImagePixels` | 50,000,000 (max 2,000,000,000) | summed over every use of every image |
 | `limits.maxTotalImageDecodedBytes` | 256 MiB (max 4 GiB) | decoded image bytes over every use: a PNG counts its full pixel size, whatever its file size |
 | `limits.maxMemoryMb` | 512 (64–8,192) | JavaScript heap of the render worker; decoded images are outside it (the row above bounds them) |
