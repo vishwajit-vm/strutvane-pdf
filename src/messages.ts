@@ -2,9 +2,12 @@
  * The package's texts: every problem title, hint, detail and issue message, as `pdf.*` catalog
  * keys with ICU placeholders (`{max}`), RFC-0032 §5.6 and RFC-0003 §2 (D22).
  *
- * The provider registers {@link PDF_MESSAGES_EN} with `app.addMessages(…)`, so an app rewords
- * any key per locale in its own `lang/<locale>/` files (package messages only fill keys the app
- * doesn't define). Code never holds a sentence: it names a key and passes params, and
+ * The provider registers {@link PDF_MESSAGES_EN} with `app.addMessages(…)` in its `register()`.
+ * An app rewords a key, or translates the catalog, by adding its own catalog the same way from
+ * one of its providers' `boot()` (example below): every `register()` runs before any `boot()`,
+ * and for the same key and locale the catalog registered later wins, so the app's text replaces
+ * the package's whatever the provider order. The framework doesn't load a `lang/<locale>/` folder
+ * by itself in 0.5.x. Code never holds a sentence: it names a key and passes params, and
  * {@link pdfText} renders it, with the app's catalog when one is given and the English one
  * otherwise (an error's `message`, for logs, is always the English text).
  *
@@ -17,6 +20,20 @@
  * Params are limits, setting names and names of ours (an element, a prop name cleaned to
  * letters, digits and `_`): never a prop value, image bytes, a URL or a file name, because props
  * are usually personal data.
+ *
+ * @example
+ * // One of the app's own providers: reword one key and add Portuguese.
+ * import { type Application, ServiceProvider } from '@strutvane/framework'
+ * import { defineMessages } from '@strutvane/framework/core'
+ *
+ * export class AppServiceProvider extends ServiceProvider {
+ *   override boot(app: Application): void {
+ *     app.addMessages(
+ *       defineMessages('en', { 'pdf.too_large.title': 'This PDF is too big' }),
+ *       defineMessages('pt', { 'pdf.too_large.title': 'O documento é grande demais' }),
+ *     )
+ *   }
+ * }
  *
  * @module
  */
