@@ -27,6 +27,15 @@ export const FONT_EXTENSIONS: readonly string[] = Object.freeze(['.ttf', '.otf',
 export const MAX_FONTS = 64
 
 /**
+ * The render job's default timeout, in seconds. The framework refuses to dispatch a job whose
+ * timeout doesn't stay 5 s below its connection's `retryAfter` (default 90 s), so it is 80: a
+ * fresh app's `database` or `redis` connection takes the job as configured. It still leaves 50 s
+ * beyond the default render timeout (`limits.timeoutMs`, 30 s). A 120 s default made every
+ * queued render on a real queue fail at dispatch.
+ */
+export const DEFAULT_QUEUE_TIMEOUT_SECONDS = 80
+
+/**
  * One font from `config/pdf.ts`.
  *
  * @example
@@ -44,7 +53,7 @@ export interface FontSetting {
  * Queue options for `pdf().queue()`.
  *
  * @example
- * const queue: PdfQueueSettings = { connection: null, queue: null, tries: 3, timeout: 120 }
+ * const queue: PdfQueueSettings = { connection: null, queue: null, tries: 3, timeout: 80 }
  */
 export interface PdfQueueSettings {
   /** The queue connection; `null` is the app's default. */
@@ -52,7 +61,10 @@ export interface PdfQueueSettings {
   /** The queue name; `null` is the connection's default. */
   readonly queue: string | null
   readonly tries: number
-  /** Seconds one attempt may take. */
+  /**
+   * Seconds one attempt may take. It must stay 5 s below the queue connection's `retryAfter`
+   * (default 90 s), or the queue refuses the dispatch.
+   */
   readonly timeout: number
 }
 
@@ -182,7 +194,10 @@ function links(raw: unknown): { readonly schemes: readonly string[] } {
 /**
  * The queue settings. The job's timeout must outlast the render's (`limits.timeoutMs`): when the
  * queue aborts first, the abort isn't a package error, so the job would be retried and a document
- * that is merely slow would spend the worker's time `tries` times. The default leaves 30 s.
+ * that is merely slow would spend the worker's time `tries` times. The default is
+ * {@link DEFAULT_QUEUE_TIMEOUT_SECONDS}, which fits the framework's default `retryAfter`; a render
+ * timeout above 50 s raises it to the render's plus 30 s, and then the connection's `retryAfter`
+ * must be raised too (the provider warns at boot when it isn't).
  */
 function queue(raw: unknown, renderTimeoutMs: number): PdfQueueSettings {
   const floor = Math.ceil(renderTimeoutMs / 1000) + 30
@@ -190,7 +205,7 @@ function queue(raw: unknown, renderTimeoutMs: number): PdfQueueSettings {
     connection: null,
     queue: null,
     tries: 3,
-    timeout: Math.min(3600, Math.max(120, floor)),
+    timeout: Math.min(3600, Math.max(DEFAULT_QUEUE_TIMEOUT_SECONDS, floor)),
   }
   if (raw === undefined) return Object.freeze(defaults)
   if (!isPlainObject(raw)) throw setting('config_object', 'queue')

@@ -84,6 +84,6 @@ describe('installer', () => {
     const settings = resolveSettings(value)
     expect(settings.driver).toBe('react-pdf')
     expect(settings.limits).toEqual(DEFAULT_LIMITS)
-    expect(settings.queue).toEqual({ connection: null, queue: null, tries: 3, timeout: 120 })
+    expect(settings.queue).toEqual({ connection: null, queue: null, tries: 3, timeout: 80 })
   })
 })

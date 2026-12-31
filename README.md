@@ -121,7 +121,7 @@ Errors are `PdfError`s with a stable code and an HTTP status (RFC 9457 problems)
 | `limits.timeoutMs` | 30,000 (max 600,000) | the worker is stopped at the deadline |
 | `limits.maxConcurrent` | 2 (max 64) | renders at once in this process |
 | `limits.maxQueued` | 20 (max 10,000) | renders waiting; more get `pdf_busy` |
-| `queue` | `{ connection: null, queue: null, tries: 3, timeout: 120 }` | queued renders; only `pdf_busy` and storage outages are retried. `timeout` (seconds) must outlast `limits.timeoutMs`; by default it is at least 30 s longer |
+| `queue` | `{ connection: null, queue: null, tries: 3, timeout: 80 }` | queued renders; only `pdf_busy` and storage outages are retried. `timeout` (seconds) must outlast `limits.timeoutMs` (by default it is at least 30 s longer) and stay 5 s below the queue connection's `retryAfter` (90 s by default), or the queue refuses the job; the provider warns at boot when it doesn't |
 
 Helvetica, Times and Courier need no setup.
 
