@@ -79,9 +79,10 @@ describe('the renderer pins', () => {
     expect(Object.keys(RENDERER_VERSIONS)).toEqual(
       expect.arrayContaining(['@react-pdf/reconciler', '@react-pdf/fns']),
     )
-    // Only 0.5.8 is tested (RFC-0032 §16 item 6): the floor says so everywhere.
-    expect(manifest.peerDependencies['@strutvane/framework']).toBe('^0.5.8')
-    expect(manifest.strutvane.framework).toBe('^0.5.8')
-    expect(manifest.strutvane.compat).toBe('^0.5.8')
+    // Only 0.5.8 is tested (RFC-0032 §16 item 6): the floor says so everywhere. 0.6 is accepted
+    // for the 0.6 train (its upgrade guide changes nothing this package uses).
+    expect(manifest.peerDependencies['@strutvane/framework']).toBe('^0.5.8 || ^0.6.0')
+    expect(manifest.strutvane.framework).toBe('^0.5.8 || ^0.6.0')
+    expect(manifest.strutvane.compat).toBe('^0.5.8 || ^0.6.0')
   })
 })
