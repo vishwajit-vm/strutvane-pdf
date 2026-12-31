@@ -5,7 +5,12 @@
 import { describe, expect, it } from 'vitest'
 import { PdfError } from '../src/errors.ts'
 import { DEFAULT_LIMITS, MAX_LIMITS, narrowLimits, resolveLimits } from '../src/limits.ts'
-import { LINK_SCHEMES, MAX_FONTS, resolveSettings } from '../src/settings.ts'
+import {
+  DEFAULT_QUEUE_TIMEOUT_SECONDS,
+  LINK_SCHEMES,
+  MAX_FONTS,
+  resolveSettings,
+} from '../src/settings.ts'
 
 function refusal(fn: () => unknown): PdfError {
   try {
@@ -26,12 +31,16 @@ describe('resolveSettings', () => {
       expect(settings.fonts).toEqual([])
       expect(settings.links.schemes).toEqual(LINK_SCHEMES)
       expect(settings.limits).toEqual(DEFAULT_LIMITS)
-      expect(settings.queue).toEqual({ connection: null, queue: null, tries: 3, timeout: 120 })
+      expect(settings.queue).toEqual({ connection: null, queue: null, tries: 3, timeout: 80 })
       expect(Object.isFrozen(settings)).toBe(true)
     }
   })
 
   it('gives the queue job time to outlast the render', () => {
+    // The default fits the framework's default retryAfter (90 s) with its 5 s margin.
+    expect(DEFAULT_QUEUE_TIMEOUT_SECONDS + 5).toBeLessThan(90)
+    expect(resolveSettings({ limits: { timeoutMs: 50_000 } }).queue.timeout).toBe(80)
+    expect(resolveSettings({ limits: { timeoutMs: 51_000 } }).queue.timeout).toBe(81)
     expect(resolveSettings({ limits: { timeoutMs: 200_000 } }).queue.timeout).toBe(230)
     expect(resolveSettings({ limits: { timeoutMs: 600_000 } }).queue.timeout).toBe(630)
     expect(

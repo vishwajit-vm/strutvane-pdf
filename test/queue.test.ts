@@ -43,7 +43,7 @@ function queued(config: unknown = {}) {
       if (harness === undefined) throw new Error('no service')
       return harness.service
     },
-    { connection: null, queue: null, tries: 3, timeout: 120 },
+    { connection: null, queue: null, tries: 3, timeout: 80 },
   )
   harness = makeService(config, () => ({
     job,

@@ -40,7 +40,11 @@ export default defineConfig(() => ({
     timeoutMs: 30_000,
     maxConcurrent: 2,
   },
-  /** Queued renders (pdf().queue()); null uses the queue's defaults. */
-  queue: { connection: null, queue: null, tries: 3, timeout: 120 },
+  /**
+   * Queued renders (pdf().queue()); null uses the queue's defaults. timeout (seconds) must stay
+   * 5 s below the connection's retryAfter in config/queue.ts (90 by default), or the queue
+   * refuses the job.
+   */
+  queue: { connection: null, queue: null, tries: 3, timeout: 80 },
 }))
 `
