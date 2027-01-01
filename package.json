@@ -1,6 +1,6 @@
 {
   "name": "@strutvane/pdf",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "PDFs (invoices, reports) from React templates for Strutvane apps: pure-JS rendering with no headless browser, remote fetching blocked, size and page limits, storage and queue helpers and a safe download response.",
   "keywords": [
     "strutvane",
