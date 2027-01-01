@@ -4,7 +4,7 @@
  */
 import { tenantPrefix } from '@strutvane/framework'
 import { runWithTenant } from '@strutvane/framework/database'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PdfError } from '../src/errors.ts'
 import { jpegHeader, LinesPdf, makeService, png } from './helpers/fixtures.ts'
 
@@ -164,12 +164,22 @@ describe('image', () => {
 
   it('passes other storage errors through', async () => {
     const { service, storage } = makeService()
+    // Framework 0.8 hands out every disk wrapped as a `Filesystem` (RFC-0048), and the wrapper
+    // refuses assignments, so the test swaps the disk the manager returns instead of its `get`.
     const disk = storage.disk()
-    const original = disk.get.bind(disk)
-    disk.get = async () => {
-      throw new Error('disk offline')
+    const offline = new Proxy(disk, {
+      get: (target, property, receiver) =>
+        property === 'get'
+          ? async () => {
+              throw new Error('disk offline')
+            }
+          : Reflect.get(target, property, receiver),
+    })
+    const spy = vi.spyOn(storage, 'disk').mockReturnValue(offline)
+    try {
+      await expect(service.image('a.png')).rejects.toThrow('disk offline')
+    } finally {
+      spy.mockRestore()
     }
-    await expect(service.image('a.png')).rejects.toThrow('disk offline')
-    disk.get = original
   })
 })

@@ -11,7 +11,7 @@
 | | |
 |---|---|
 | Package | `@strutvane/pdf` |
-| Needs | `@strutvane/framework` `^0.5.8 || ^0.6.0 || ^0.7.0` and `react` `^19` (peers); Node `>=24.3` |
+| Needs | `@strutvane/framework` `^0.5.8 || ^0.6.0 || ^0.7.0 || ^0.8.0` and `react` `^19` (peers); Node `>=24.3` |
 | Renderer | `@react-pdf/renderer` 4.9.2 (pure JavaScript, no browser, no native binary, no install script) |
 | License | MIT © Vishwajit Mall |
 
@@ -138,7 +138,7 @@ Helvetica, Times and Courier need no setup.
 - A JPEG whose header passes the checks but whose data is corrupt is dropped by react-pdf instead of failing the render (the worker's console is silenced, so its warning goes nowhere).
 - `@react-pdf/*` (including `reconciler` and `fns`), `pdfkit`, `png-js` and `jay-peg` are pinned exactly; the worker refuses to render with any other version (`pdf_render_failed` names it), because the checks were written against these.
 - Only one driver ships (`react-pdf`). Later drivers (for example an HTML one) will ship inside this package, so the checks and pins stay in one place; an app can still add its own with `pdf().extend(driver)`.
-- `@strutvane/framework` `^0.5.8 || ^0.6.0 || ^0.7.0`: only 0.5.8 is tested, so the floor is 0.5.8.
+- `@strutvane/framework` `^0.5.8 || ^0.6.0 || ^0.7.0 || ^0.8.0`: only 0.5.8 is tested, so the floor is 0.5.8.
 - Node `>=24.3`: the ecosystem's packaging gate (hub `docs/19`, R5) sets this floor for every package; it is a Node 24 release, within the Node 24 minimum of decision D3.
 
 ## Development
