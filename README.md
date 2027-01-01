@@ -13,7 +13,7 @@
 | Package | `@strutvane/pdf` |
 | Needs | `@strutvane/framework` `^0.5.8 || ^0.6.0` and `react` `^19` (peers); Node `>=24.3` |
 | Renderer | `@react-pdf/renderer` 4.9.2 (pure JavaScript, no browser, no native binary, no install script) |
-| License | MIT |
+| License | MIT © Vishwajit Mall |
 
 ## What you get
 
@@ -144,3 +144,9 @@ Helvetica, Times and Courier need no setup.
 ## Development
 
 `npm ci`, then `npm run ci` (Biome → tsc → Vitest with coverage → tsdown). No Docker.
+
+## Author
+
+Strutvane is created and maintained by **Vishwajit Mall** — [@vishwajitvm](https://github.com/vishwajitvm) · vishwajitmall50@gmail.com
+
+Trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
