@@ -8,7 +8,7 @@ Project memory for Claude Code in this repository. Keep it short, accurate and c
 
 ## What this repo is
 
-PDFs (invoices, reports) from React templates for Strutvane apps, in the spirit of barryvdh/laravel-dompdf: `pdf().render(template, props)` → bytes + page count, `response()` (safe download headers), `store()` (private, tenant-scoped file on a framework disk), `queue()` (registered templates rendered on a queue worker), behind a `PdfDriver` interface whose default driver is `@react-pdf/renderer` (pure JS, pinned exactly). An **add-on**: depends only on `@strutvane/framework` (peer + dev, `^0.5.8`; dev pinned to 0.5.8) through its public subpaths, and on React as a peer; never on another add-on. Design: hub RFC-0032 (`docs/rfcs/0032-pdf.md`, accepted in hub#94, decision #171).
+PDFs (invoices, reports) from React templates for Strutvane apps, in the spirit of barryvdh/laravel-dompdf: `pdf().render(template, props)` → bytes + page count, `response()` (safe download headers), `store()` (private, tenant-scoped file on a framework disk), `queue()` (registered templates rendered on a queue worker), behind a `PdfDriver` interface whose default driver is `@react-pdf/renderer` (pure JS, pinned exactly). An **add-on**: depends only on `@strutvane/framework` (peer + dev, `^0.5.8`; dev pinned to 0.8.0) through its public subpaths, and on React as a peer; never on another add-on. Design: hub RFC-0032 (`docs/rfcs/0032-pdf.md`, accepted in hub#94, decision #171).
 
 ## Status
 

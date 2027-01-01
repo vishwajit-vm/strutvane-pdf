@@ -81,8 +81,10 @@ describe('the renderer pins', () => {
     )
     // Only 0.5.8 is tested (RFC-0032 §16 item 6): the floor says so everywhere. 0.6 is accepted
     // for the 0.6 train (its upgrade guide changes nothing this package uses).
-    expect(manifest.peerDependencies['@strutvane/framework']).toBe('^0.5.8 || ^0.6.0 || ^0.7.0')
-    expect(manifest.strutvane.framework).toBe('^0.5.8 || ^0.6.0 || ^0.7.0')
-    expect(manifest.strutvane.compat).toBe('^0.5.8 || ^0.6.0 || ^0.7.0')
+    expect(manifest.peerDependencies['@strutvane/framework']).toBe(
+      '^0.5.8 || ^0.6.0 || ^0.7.0 || ^0.8.0',
+    )
+    expect(manifest.strutvane.framework).toBe('^0.5.8 || ^0.6.0 || ^0.7.0 || ^0.8.0')
+    expect(manifest.strutvane.compat).toBe('^0.5.8 || ^0.6.0 || ^0.7.0 || ^0.8.0')
   })
 })
